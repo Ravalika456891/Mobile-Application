@@ -14,7 +14,8 @@ export type CategoryId =
   | 'frozen-icecream'
   | 'sauces-spreads'
   | 'meat-seafood-eggs'
-  // Phase 2: Everyday Essentials (14-21)
+  | 'dry-fruits-nuts-seeds'
+  // Phase 2: Everyday Essentials (15-22)
   | 'personal-care'
   | 'beauty-cosmetics'
   | 'home-care'
@@ -107,21 +108,76 @@ export interface ProductAttribute {
   value: string;
 }
 
+export type AddressTypeLabel = 'Home' | 'Work' | 'Hostel' | 'Family' | 'Gift' | 'Other';
+
+export type DeliveryType = 'express' | 'standard' | 'saver' | 'scheduled';
+
+export type PackagingPreference = 'standard' | 'minimal_no_bag' | 'reusable_where_available';
+
+export interface CustomerAddress {
+  addressId: string;
+  userId: string;
+  customerName: string;
+  phoneNumber: string;
+  houseNumber: string;
+  buildingName: string;
+  street: string;
+  locality: string;
+  landmark: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+  latitude: number | null;
+  longitude: number | null;
+  addressType: AddressTypeLabel;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServiceabilityEvaluation {
+  postalCode: string;
+  isValidFormat: boolean;
+  isServiceable: boolean;
+  isSampleArea: boolean;
+  areaName: string;
+  city: string;
+  state: string;
+  estimatedDelivery: string | null;
+  deliveryFee: number;
+  freeDeliveryThreshold: number;
+  statusMessage: string;
+}
+
 export interface DeliveryAddress {
   id: string;
-  userId?: number;
-  type?: 'home' | 'office' | 'other' | string;
+  addressId?: string;
+  userId?: number | string;
+  type?: 'home' | 'office' | 'work' | 'other' | string;
+  addressType?: AddressTypeLabel;
   name?: string;
+  customerName?: string;
+  phoneNumber?: string;
+  houseNumber?: string;
+  buildingName?: string;
   flat?: string;
   street?: string;
+  locality?: string;
   landmark?: string;
-  title: string;        // 'Home' | 'Office' | 'Other'
+  title: string;        // 'Home' | 'Work' | 'Other'
   address: string;
   pincode: string;
+  postalCode?: string;
   city?: string;
   state?: string;
+  country?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   phone?: string;
   isDefault?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface DeliveryZone {
@@ -158,6 +214,7 @@ export interface Product {
   stockCount: number;
   description: string;
   tags?: string[];
+  collections?: string[];
   brand?: string;
   discountPercentage?: number;
   featured?: boolean;
@@ -176,6 +233,18 @@ export interface Product {
   // Food & Grocery Specifications
   isVeg?: boolean;
   isNonVeg?: boolean;
+
+  // Multi-Platform E-commerce, Fashion & Beauty Attributes (Amazon/Flipkart/Myntra/Nykaa/BigBasket)
+  deliveryEligibility?: 'quick' | 'standard' | 'scheduled' | 'pharmacy' | 'cafe' | 'print';
+  deliveryEstimateLabel?: string;
+  warrantyInfo?: string;
+  returnPolicy?: string;
+  countryOfOrigin?: string;
+  manufacturer?: string;
+  fabricCare?: string;
+  sizeChart?: string;
+  beautyConcern?: string;
+  shadeOptions?: { name: string; hex: string }[];
   isVegan?: boolean;
   isJainFriendly?: boolean;
   storageType?: 'ambient' | 'refrigerated' | 'frozen';
@@ -215,19 +284,217 @@ export interface CartItem {
   selectedVariant?: ProductVariant;
 }
 
-export type OrderStage =
-  | 'Placed'
+export type OrderStatus =
+  | 'Pending'
+  | 'Order Placed'
   | 'Confirmed'
+  | 'Order Confirmed'
   | 'Preparing'
+  | 'Packed'
+  | 'Delivery Partner Assigned'
   | 'Out for Delivery'
   | 'Delivered'
-  | 'Cancelled'
+  | 'Cancelled';
+
+export type TrackingOrderStatus =
+  | 'Order Placed'
+  | 'Awaiting Payment'
+  | 'Order Confirmed'
+  | 'Picking'
+  | 'Packing'
+  | 'Preparing'
+  | 'Packed'
+  | 'Ready for Dispatch'
+  | 'Delivery Partner Assigned'
+  | 'Out for Delivery'
+  | 'Delivered'
+  | 'Delivery Failed'
+  | 'Partially Fulfilled'
+  | 'Cancellation Requested'
+  | 'Cancelled';
+
+export interface OrderStatusEvent {
+  eventId: string;
+  orderId: string;
+  status: TrackingOrderStatus;
+  note?: string;
+  timestamp: string;
+  updatedByRole?: 'system' | 'admin' | 'delivery_partner';
+}
+
+export type NotificationCategory = 'order' | 'payment' | 'promotional';
+
+export interface CustomerNotification {
+  notificationId: string;
+  userId: string;
+  category: NotificationCategory;
+  eventType: string;
+  title: string;
+  body: string;
+  orderId?: string | null;
+  productId?: string | null;
+  targetScreen?: 'order' | 'product' | 'alerts' | 'kitchen' | 'lists';
+  deliveryStatus?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface NotificationPreferences {
+  orderUpdates: boolean;
+  paymentUpdates: boolean;
+  promotionalOffers: boolean;
+}
+
+export interface DeliveryPartnerAssignment {
+  assignmentId: string;
+  orderId: string;
+  userId: string;
+  partnerId: string;
+  partnerName: string;
+  approvedContact: string;
+  pickupStatus: 'Pending' | 'Picked Up';
+  deliveryStatus: 'Assigned' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
+  estimatedDeliveryTime?: string | null;
+  updatedAt: string;
+}
+
+export interface DeliveryLocationSnapshot {
+  enabled: boolean;
+  available: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  updatedAt: string | null;
+  isStale: boolean;
+  statusMessage: string;
+}
+
+export type SupportTicketCategory =
+  | 'Order not received'
+  | 'Missing products'
+  | 'Damaged products'
+  | 'Incorrect products'
+  | 'Payment issues'
+  | 'Refund issues'
+  | 'Delivery delays'
+  | 'Cancellation requests';
+
+export interface SupportTicket {
+  ticketId: string;
+  orderId: string;
+  userId: string;
+  category: SupportTicketCategory;
+  description: string;
+  status: 'Open' | 'In Review' | 'Resolved' | 'Closed';
+  autoRefundApproved: false;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderReview {
+  reviewId: string;
+  orderId: string;
+  userId: string;
+  orderRating: number;
+  deliveryRating: number;
+  feedback: string;
+  qualityIssues: string[];
+  createdAt: string;
+}
+
+export type OrderStage =
+  | OrderStatus
+  | 'Placed'
   | 'CONFIRMED'
   | 'PACKING'
   | 'RIDER_ASSIGNED'
   | 'OUT_FOR_DELIVERY'
   | 'ARRIVING'
   | 'DELIVERED';
+
+export type PaymentMethodType =
+  | 'COD'
+  | 'UPI'
+  | 'DEBIT_CARD'
+  | 'CREDIT_CARD'
+  | 'NET_BANKING'
+  | 'RAZORPAY';
+
+export type PaymentStatus =
+  | 'Pending'
+  | 'COD_Simulated_Dev'
+  | 'Authorized'
+  | 'Captured'
+  | 'Paid'
+  | 'Failed'
+  | 'Partially Refunded'
+  | 'Refunded';
+
+export interface OrderItemSnapshot {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  unitPricePaise: number;
+  unitPrice: number;
+  lineTotalPaise: number;
+  lineTotal: number;
+  image?: string;
+  variantId?: string;
+  variantName?: string;
+}
+
+export interface FirestoreCartItemDoc {
+  productId: string;
+  variantId?: string;
+  quantity: number;
+  addedAt: string;
+  updatedAt: string;
+}
+
+export interface BillBreakdown {
+  currency: string;
+  currencySymbol: string;
+  itemSubtotalPaise: number;
+  mrpTotalPaise: number;
+  productDiscountPaise: number;
+  couponDiscountPaise: number;
+  deliveryFeePaise: number;
+  handlingFeePaise: number;
+  taxPaise: number;
+  tipPaise: number;
+  giftPackagingFeePaise?: number;
+  deliveryType?: DeliveryType;
+  totalPayablePaise: number;
+  totalSavingsPaise: number;
+  taxLabel: string;
+  isClientEstimate: boolean;
+  disclaimer: string;
+  // Rupee display convenience values derived from integer paise
+  itemSubtotal: number;
+  productDiscount: number;
+  couponDiscount: number;
+  deliveryFee: number;
+  handlingFee: number;
+  tax: number;
+  tip: number;
+  giftPackagingFee?: number;
+  totalPayable: number;
+  totalSavings: number;
+}
+
+export interface FirestoreCoupon {
+  code: string;
+  discountType: 'fixed' | 'percentage';
+  discountValue: number;
+  minOrderValue: number;
+  maxDiscount: number;
+  expiryDate: string;
+  usageLimit: number;
+  usedCount: number;
+  isActive: boolean;
+  isTestCoupon: boolean;
+  description: string;
+}
 
 export interface RiderInfo {
   name: string;
@@ -241,14 +508,23 @@ export interface RiderInfo {
 
 export interface Order {
   id: string;
+  orderId?: string;
+  userId?: string;
   createdAt: Date | string;
+  updatedAt?: Date | string;
   items: CartItem[];
+  itemSnapshots?: OrderItemSnapshot[];
   subtotal: number;
   deliveryFee: number;
+  handlingFee?: number;
+  tax?: number;
   discount: number;
   tip: number;
   total: number;
+  totalAmount?: number;
+  currency?: string;
   status: OrderStage;
+  orderStatus?: OrderStatus;
   stage?: OrderStage;
   estimatedDeliveryMins: number;
   remainingSeconds: number;
@@ -256,14 +532,42 @@ export interface Order {
   riderName?: string;
   riderPhone?: string;
   deliveryAddress: string;
+  deliveryAddressSnapshot?: CustomerAddress;
+  deliveryInstructions?: string;
   paymentMethod: string;
+  paymentStatus?: PaymentStatus;
+  gatewayOrderId?: string;
+  transactionReference?: string;
+  paymentCompletedAt?: string | null;
+  refundStatus?: string | null;
+  couponCode?: string | null;
+  idempotencyKey?: string;
+  isSimulatedDevOrder?: boolean;
+  cancellationRequested?: boolean;
+  deliveryType?: DeliveryType;
+  scheduledDate?: string | null;
+  scheduledTimeSlot?: string | null;
+  packagingPreference?: PackagingPreference;
+  isGift?: boolean;
+  giftMessage?: string | null;
+  giftRecipient?: string | null;
+  giftHidePrices?: boolean;
+  giftPackagingFee?: number;
 }
 
 export interface Coupon {
   code: string;
+  discountType?: 'fixed' | 'percentage';
+  discountValue?: number;
   discountPercentage: number;
   maxDiscount: number;
   minOrder: number;
+  minOrderValue?: number;
+  expiryDate?: string;
+  usageLimit?: number;
+  usedCount?: number;
+  isActive?: boolean;
+  isTestCoupon?: boolean;
   description: string;
 }
 

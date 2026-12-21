@@ -10,7 +10,9 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   query,
   where,
   limit,
@@ -24,6 +26,7 @@ import { Product, Category, CategoryId } from '../types';
 import { PRODUCTS } from '../data/products';
 import { ALL_28_CATEGORIES, CATEGORIES } from '../data/categories';
 import { LOCAL_ASSET_FALLBACK_MAP, DEFAULT_FALLBACK_IMAGE } from '../utils/imageRegistry';
+import { cacheCatalogDB, getCachedProductsDB, getCachedCategoriesDB } from './database';
 
 export interface FirestoreProductDoc {
   id?: number | string;
@@ -314,79 +317,300 @@ export const fetchCategoriesFromFirestore = async (): Promise<Category[]> => {
   }
 };
 
+export type FirebaseConnectionStatus = 'Connected' | 'Loading' | 'Offline' | 'Error';
+
+export interface SnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+  isFromServer: boolean;
+  serverDataSource: string;
+}
+
 /**
- * Real-time subscription to products collection.
+ * Deduplicates and merges Firestore products with local fallback products by ID.
+ */
+export const mergeUniqueProducts = (
+  primaryProducts: Product[],
+  fallbackProducts: Product[] = PRODUCTS
+): Product[] => {
+  const seen = new Set<string>();
+  const merged: Product[] = [];
+  for (const p of primaryProducts) {
+    if (p && p.id && !seen.has(p.id)) {
+      seen.add(p.id);
+      merged.push(p);
+    }
+  }
+  for (const p of fallbackProducts) {
+    if (p && p.id && !seen.has(p.id)) {
+      seen.add(p.id);
+      merged.push(p);
+    }
+  }
+  return merged;
+};
+
+/**
+ * Directly verifies and fetches a single product from the Cloud Firestore server (bypasses cache).
+ */
+export const fetchProductFromServerVerified = async (
+  id: string | number
+): Promise<{ product: Product | null; isFromServer: boolean }> => {
+  try {
+    const db = getFirebaseFirestore();
+    if (!db) return { product: null, isFromServer: false };
+
+    const docId = String(id);
+    const docRef = doc(db, PRODUCTS_COLLECTION, docId);
+    try {
+      const serverSnap = await getDocFromServer(docRef);
+      if (serverSnap && serverSnap.exists()) {
+        const product = mapFirestoreDocToProduct(
+          serverSnap.id,
+          serverSnap.data() as FirestoreProductDoc
+        );
+        console.log(
+          `[FirestoreVerify] Server-verified doc products/${docId}: name="${product.name}", price=${product.price}, stock=${product.stockCount}, unit="${product.weightOrSize}", fromCache=${serverSnap.metadata?.fromCache ?? false}`
+        );
+        return { product, isFromServer: true };
+      }
+    } catch (serverErr: any) {
+      console.warn(
+        `[ProductService] Direct server fetch for products/${docId} unavailable, checking cache:`,
+        serverErr?.message || serverErr
+      );
+    }
+
+    const cachedSnap = await getDoc(docRef);
+    if (cachedSnap && cachedSnap.exists()) {
+      const fromCache = cachedSnap.metadata ? cachedSnap.metadata.fromCache : true;
+      return {
+        product: mapFirestoreDocToProduct(cachedSnap.id, cachedSnap.data() as FirestoreProductDoc),
+        isFromServer: !fromCache,
+      };
+    }
+    return { product: null, isFromServer: false };
+  } catch (error: any) {
+    console.warn(`[ProductService] Error verifying product ${id}:`, error?.message || error);
+    return { product: null, isFromServer: false };
+  }
+};
+
+/**
+ * Real-time subscription to products collection with metadata changes enabled
+ * so live server vs offline cache state transitions are accurately tracked.
  */
 export const subscribeToProducts = (
-  onUpdate: (products: Product[]) => void,
+  onUpdate: (products: Product[], meta: SnapshotMeta) => void,
   onError?: (err: Error) => void
 ): (() => void) => {
   try {
     const db = getFirebaseFirestore();
     if (!db) {
-      onUpdate(PRODUCTS);
+      getCachedProductsDB().then((cached) => {
+        onUpdate(cached, {
+          fromCache: true,
+          hasPendingWrites: false,
+          isFromServer: false,
+          serverDataSource: 'SQLite / Local JSON Fallback (Native SDK unavailable)',
+        });
+      });
       return () => {};
     }
 
     const collRef = collection(db, PRODUCTS_COLLECTION);
     const unsubscribe = onSnapshot(
       collRef,
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!snapshot || snapshot.empty) {
-          onUpdate(PRODUCTS);
+          getCachedProductsDB().then((cached) => {
+            onUpdate(cached, {
+              fromCache: true,
+              hasPendingWrites: false,
+              isFromServer: false,
+              serverDataSource: 'SQLite / Local JSON Fallback (Collection Empty)',
+            });
+          });
           return;
         }
-        const updated = snapshot.docs.map((d) =>
+        const fromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
+        const hasPendingWrites = snapshot.metadata ? snapshot.metadata.hasPendingWrites : false;
+        const isFromServer = !fromCache;
+
+        const firestoreProducts = snapshot.docs.map((d: QueryDocumentSnapshot<DocumentData>) =>
           mapFirestoreDocToProduct(d.id, d.data() as FirestoreProductDoc)
         );
-        onUpdate(updated);
+        const merged = mergeUniqueProducts(firestoreProducts, PRODUCTS);
+
+        if (isFromServer) {
+          cacheCatalogDB(merged).catch(() => {});
+          console.log(
+            `[FirestoreVerify] Live server products snapshot: ${firestoreProducts.length} Firestore docs (${merged.length} total unique), fromCache=${fromCache}`
+          );
+        }
+
+        onUpdate(merged, {
+          fromCache,
+          hasPendingWrites,
+          isFromServer,
+          serverDataSource: isFromServer
+            ? 'Cloud Firestore Live Server (quickmart-9d228)'
+            : 'Offline / Cached Data (Firestore Cache + SQLite)',
+        });
       },
       (error) => {
         console.warn('[ProductService] Real-time products listener error:', error);
         if (onError) onError(error);
-        onUpdate(PRODUCTS);
       }
     );
 
     return unsubscribe;
   } catch (e: any) {
     console.warn('[ProductService] Failed to attach products listener:', e);
-    onUpdate(PRODUCTS);
+    if (onError) onError(e);
+    getCachedProductsDB().then((cached) => {
+      onUpdate(cached, {
+        fromCache: true,
+        hasPendingWrites: false,
+        isFromServer: false,
+        serverDataSource: 'SQLite / Local JSON Fallback (Exception)',
+      });
+    });
     return () => {};
   }
 };
 
 /**
- * Real-time subscription to categories collection.
+ * Real-time subscription to a single product document (e.g. Document 101 Apple).
+ */
+export const subscribeToProduct = (
+  productId: string | number,
+  onUpdate: (product: Product | null, meta: SnapshotMeta) => void,
+  onError?: (err: Error) => void
+): (() => void) => {
+  try {
+    const db = getFirebaseFirestore();
+    if (!db) return () => {};
+
+    const docId = String(productId);
+    const docRef = doc(db, PRODUCTS_COLLECTION, docId);
+
+    const unsubscribe = onSnapshot(
+      docRef,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        if (!snapshot || !snapshot.exists()) {
+          onUpdate(null, {
+            fromCache: false,
+            hasPendingWrites: false,
+            isFromServer: false,
+            serverDataSource: 'Document Not Found',
+          });
+          return;
+        }
+
+        const fromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
+        const hasPendingWrites = snapshot.metadata ? snapshot.metadata.hasPendingWrites : false;
+        const isFromServer = !fromCache;
+
+        const prod = mapFirestoreDocToProduct(snapshot.id, snapshot.data() as FirestoreProductDoc);
+        if (isFromServer) {
+          console.log(
+            `[FirestoreVerify] Live snapshot products/${docId}: name="${prod.name}", price=₹${prod.price}, stock=${prod.stockCount}, unit="${prod.weightOrSize}", fromCache=${fromCache}`
+          );
+        }
+        onUpdate(prod, {
+          fromCache,
+          hasPendingWrites,
+          isFromServer,
+          serverDataSource: isFromServer
+            ? 'Cloud Firestore Live Server (quickmart-9d228)'
+            : 'Offline / Cached Data',
+        });
+      },
+      (error) => {
+        console.warn(`[ProductService] Error listening to product ${productId}:`, error);
+        if (onError) onError(error);
+      }
+    );
+
+    return unsubscribe;
+  } catch (e: any) {
+    console.warn(`[ProductService] Failed to attach single product listener for ${productId}:`, e);
+    if (onError) onError(e);
+    return () => {};
+  }
+};
+
+/**
+ * Real-time subscription to categories collection ordered by displayOrder.
  */
 export const subscribeToCategories = (
-  onUpdate: (categories: Category[]) => void,
+  onUpdate: (categories: Category[], meta?: SnapshotMeta) => void,
   onError?: (err: Error) => void
 ): (() => void) => {
   try {
     const db = getFirebaseFirestore();
     if (!db) {
-      onUpdate(ALL_28_CATEGORIES);
+      getCachedCategoriesDB().then((cats) => onUpdate(cats));
       return () => {};
     }
 
     const collRef = collection(db, CATEGORIES_COLLECTION);
+    const q = query(collRef, orderBy('displayOrder', 'asc'));
     const unsubscribe = onSnapshot(
-      collRef,
+      q,
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!snapshot || snapshot.empty) {
-          onUpdate(ALL_28_CATEGORIES);
+          onUpdate(CATEGORIES);
           return;
         }
-        const updated = snapshot.docs.map((d) =>
-          mapFirestoreDocToCategory(d.id, d.data() as FirestoreCategoryDoc)
-        );
-        onUpdate(updated);
+        const fromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
+        const liveById = new Map<string, Category>();
+        snapshot.docs.forEach((d: QueryDocumentSnapshot<DocumentData>) => {
+          const data = d.data() as FirestoreCategoryDoc;
+          if (data.isActive === false) return;
+          const mapped = mapFirestoreDocToCategory(d.id, data);
+          if (!liveById.has(mapped.id)) {
+            liveById.set(mapped.id, mapped);
+          }
+        });
+        // Merge live Firestore categories onto authoritative CATEGORIES so 'all' and unseeded categories are preserved
+        const merged: Category[] = CATEGORIES.map((baseCat) => {
+          const liveCat = liveById.get(baseCat.id);
+          if (!liveCat) return baseCat;
+          liveById.delete(baseCat.id);
+          return {
+            ...baseCat,
+            ...liveCat,
+            subcategories:
+              liveCat.subcategories && liveCat.subcategories.length > 0
+                ? liveCat.subcategories
+                : baseCat.subcategories,
+          };
+        });
+        liveById.forEach((extraCat) => merged.push(extraCat));
+        if (!fromCache && merged.length > 0) {
+          cacheCatalogDB(undefined, merged).catch(() => {});
+          console.log(
+            `[FirestoreVerify] Live categories snapshot: ${merged.length} active categories, fromCache=${fromCache}`
+          );
+        }
+        onUpdate(merged.length > 0 ? merged : CATEGORIES, {
+          fromCache,
+          hasPendingWrites: snapshot.metadata ? snapshot.metadata.hasPendingWrites : false,
+          isFromServer: !fromCache,
+          serverDataSource: !fromCache
+            ? 'Cloud Firestore Live Server (quickmart-9d228)'
+            : 'Offline / Cached Categories',
+        });
       },
       (error) => {
         console.warn('[ProductService] Real-time categories listener error:', error);
         if (onError) onError(error);
-        onUpdate(ALL_28_CATEGORIES);
+        getCachedCategoriesDB().then((cats) => onUpdate(cats));
       }
     );
 
@@ -399,30 +623,49 @@ export const subscribeToCategories = (
 };
 
 /**
- * Unified getter: fetches products from Firestore and merges with local catalog.
- * Prioritizes Firestore documents while guaranteeing that local products serve as
- * reliable fallbacks if Firestore has network or permission restrictions.
+ * Unified getter: fetches products from Firestore server (falling back to cache/SQLite/local JSON)
+ * and merges with local catalog without duplicates.
  */
 export const getAllProductsWithFirestore = async (
   fallbackToLocal = true
 ): Promise<{ products: Product[]; isFromServer: boolean }> => {
-  const firestoreProducts = await fetchProductsFromFirestore();
-
-  if (firestoreProducts.length > 0) {
-    if (!fallbackToLocal) {
-      return { products: firestoreProducts, isFromServer: true };
+  try {
+    const db = getFirebaseFirestore();
+    if (db) {
+      const collRef = collection(db, PRODUCTS_COLLECTION);
+      try {
+        const serverSnap = await getDocsFromServer(collRef);
+        if (serverSnap && !serverSnap.empty) {
+          const serverProducts = serverSnap.docs.map((d: QueryDocumentSnapshot<DocumentData>) =>
+            mapFirestoreDocToProduct(d.id, d.data() as FirestoreProductDoc)
+          );
+          const merged = fallbackToLocal
+            ? mergeUniqueProducts(serverProducts, PRODUCTS)
+            : serverProducts;
+          await cacheCatalogDB(merged);
+          return { products: merged, isFromServer: true };
+        }
+      } catch {
+        // Offline or unreachable — try Firestore persistence cache, then SQLite/local JSON
+        const cachedSnap = await getDocs(collRef);
+        if (cachedSnap && !cachedSnap.empty) {
+          const fromCache = cachedSnap.metadata ? cachedSnap.metadata.fromCache : true;
+          const cachedProducts = cachedSnap.docs.map((d: QueryDocumentSnapshot<DocumentData>) =>
+            mapFirestoreDocToProduct(d.id, d.data() as FirestoreProductDoc)
+          );
+          const merged = fallbackToLocal
+            ? mergeUniqueProducts(cachedProducts, PRODUCTS)
+            : cachedProducts;
+          return { products: merged, isFromServer: !fromCache };
+        }
+      }
     }
-    // Merge: Firestore products take priority by ID, local products supplement without duplicates
-    const firestoreIds = new Set(firestoreProducts.map((p) => p.id));
-    const localOnlyProducts = PRODUCTS.filter((p) => !firestoreIds.has(p.id));
-    return {
-      products: [...firestoreProducts, ...localOnlyProducts],
-      isFromServer: true,
-    };
+  } catch (err) {
+    console.warn('[ProductService] getAllProductsWithFirestore fallback notice:', err);
   }
 
-  // Fallback to local catalog
-  return { products: PRODUCTS, isFromServer: false };
+  const localCached = await getCachedProductsDB();
+  return { products: localCached, isFromServer: false };
 };
 
 export default {
@@ -436,6 +679,7 @@ export default {
   searchProductsByNameFromFirestore,
   fetchCategoriesFromFirestore,
   subscribeToProducts,
+  subscribeToProduct,
   subscribeToCategories,
   getAllProductsWithFirestore,
 };

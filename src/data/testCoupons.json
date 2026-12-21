@@ -1,0 +1,71 @@
+{
+  "isTestCollection": true,
+  "note": "Test coupons for development and verification only. Managed exclusively by administrators / trusted backend.",
+  "coupons": [
+    {
+      "code": "TESTFLAT50",
+      "discountType": "fixed",
+      "discountValue": 50,
+      "minOrderValue": 250,
+      "maxDiscount": 50,
+      "expiryDate": "2027-12-31T23:59:59.000Z",
+      "usageLimit": 100,
+      "usedCount": 0,
+      "isActive": true,
+      "isTestCoupon": true,
+      "description": "[TEST] Flat ₹50 OFF on orders above ₹250"
+    },
+    {
+      "code": "TESTSAVE15",
+      "discountType": "percentage",
+      "discountValue": 15,
+      "minOrderValue": 300,
+      "maxDiscount": 100,
+      "expiryDate": "2027-12-31T23:59:59.000Z",
+      "usageLimit": 100,
+      "usedCount": 0,
+      "isActive": true,
+      "isTestCoupon": true,
+      "description": "[TEST] 15% OFF up to ₹100 on orders above ₹300"
+    },
+    {
+      "code": "TESTWELCOME10",
+      "discountType": "percentage",
+      "discountValue": 10,
+      "minOrderValue": 199,
+      "maxDiscount": 50,
+      "expiryDate": "2027-12-31T23:59:59.000Z",
+      "usageLimit": 500,
+      "usedCount": 0,
+      "isActive": true,
+      "isTestCoupon": true,
+      "description": "[TEST] 10% OFF up to ₹50 on orders above ₹199"
+    },
+    {
+      "code": "TESTEXPIRED",
+      "discountType": "fixed",
+      "discountValue": 100,
+      "minOrderValue": 100,
+      "maxDiscount": 100,
+      "expiryDate": "2024-01-01T00:00:00.000Z",
+      "usageLimit": 50,
+      "usedCount": 0,
+      "isActive": true,
+      "isTestCoupon": true,
+      "description": "[TEST - EXPIRED] Used to verify expired coupon rejection"
+    },
+    {
+      "code": "TESTINACTIVE",
+      "discountType": "percentage",
+      "discountValue": 25,
+      "minOrderValue": 100,
+      "maxDiscount": 100,
+      "expiryDate": "2027-12-31T23:59:59.000Z",
+      "usageLimit": 50,
+      "usedCount": 0,
+      "isActive": false,
+      "isTestCoupon": true,
+      "description": "[TEST - INACTIVE] Used to verify inactive coupon rejection"
+    }
+  ]
+}

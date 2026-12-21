@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Image,
   TouchableOpacity,
-  useWindowDimensions,
+  Animated,
 } from 'react-native';
 import { Icon } from './Icon';
+import { QuantityControl } from './QuantityControl';
 import { Product } from '../types';
 import { useApp } from '../context/AppContext';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { resolveProductImageSource, DEFAULT_FALLBACK_IMAGE } from '../utils/imageRegistry';
 
 const FALLBACK_IMAGE =
@@ -25,39 +27,44 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   customWidth,
 }) => {
   const {
-    addToCart,
-    removeFromCart,
-    getItemQuantity,
     toggleWishlist,
     isInWishlist,
     setSelectedProduct,
   } = useApp();
 
-  const { width } = useWindowDimensions();
-  // Responsive card width: Exactly 2 columns with 12px screen padding & 10px gap
-  const cardWidth = customWidth || Math.floor((width - 34) / 2);
+  const { productCardWidth } = useResponsiveLayout();
+  const cardWidth = customWidth || productCardWidth;
 
-  const quantity = getItemQuantity(product.id);
   const isFavorite = isInWishlist(product.id);
   const [imgError, setImgError] = useState(false);
+  const heartScale = useRef(new Animated.Value(1)).current;
 
-  const discountPercent = product.originalPrice
-    ? Math.round(
-        ((product.originalPrice - product.price) / product.originalPrice) * 100
-      )
-    : 0;
+  const isInStock = product.inStock !== false && (product.stockCount ?? 0) > 0;
+  const discountPercent =
+    product.originalPrice && product.originalPrice > product.price
+      ? Math.round(
+          ((product.originalPrice - product.price) / product.originalPrice) * 100
+        )
+      : 0;
+
+  const pulseAnim = (anim: Animated.Value) => {
+    Animated.sequence([
+      Animated.spring(anim, { toValue: 1.14, useNativeDriver: true, speed: 40, bounciness: 10 }),
+      Animated.spring(anim, { toValue: 1, useNativeDriver: true, speed: 30 }),
+    ]).start();
+  };
 
   return (
     <TouchableOpacity
       style={[styles.card, { width: cardWidth }]}
       onPress={() => setSelectedProduct(product)}
-      activeOpacity={0.9}
+      activeOpacity={0.92}
     >
       {/* Top Image Container */}
       <View style={styles.imageContainer}>
         <Image
           source={imgError ? { uri: DEFAULT_FALLBACK_IMAGE } : resolveProductImageSource(product.image)}
-          style={styles.image}
+          style={[styles.image, !isInStock && { opacity: 0.55 }]}
           resizeMode="cover"
           onError={() => setImgError(true)}
         />
@@ -66,7 +73,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <View style={styles.deliveryBadge}>
           <Icon name="flash" size={10} color="#065F46" />
           <Text style={styles.deliveryBadgeText}>
-            {product.deliveryTimeMins}m
+            {product.deliveryTimeMins || 10}m
           </Text>
         </View>
 
@@ -78,179 +85,76 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         )}
 
         {/* Wishlist Button */}
-        <TouchableOpacity
-          style={styles.wishlistBtn}
-          onPress={(e) => {
-            e.stopPropagation?.();
-            toggleWishlist(product.id);
-          }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Icon
-            name={isFavorite ? 'heart' : 'heart-outline'}
-            size={16}
-            color={isFavorite ? '#EF4444' : '#64748B'}
-          />
-        </TouchableOpacity>
+        <Animated.View style={[styles.wishlistWrap, { transform: [{ scale: heartScale }] }]}>
+          <TouchableOpacity
+            style={styles.wishlistBtn}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              pulseAnim(heartScale);
+              toggleWishlist(product.id);
+            }}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Icon
+              name={isFavorite ? 'heart' : 'heart-outline'}
+              size={15}
+              color={isFavorite ? '#EF4444' : '#64748B'}
+            />
+          </TouchableOpacity>
+        </Animated.View>
       </View>
 
       {/* Product Details */}
       <View style={styles.detailsContainer}>
-        {/* Subcategory & Veg / Non-Veg Indicator */}
-        <View style={styles.metaRow}>
-          <Text style={styles.subcategoryText} numberOfLines={1}>
-            {product.subcategory}
+        <View>
+          {/* Product Name — uniform 2-line height across cards */}
+          <Text style={styles.productName} numberOfLines={2}>
+            {product.name}
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-            {product.storageType && product.storageType !== 'ambient' && (
-              <View
-                style={[
-                  styles.storagePill,
-                  product.storageType === 'frozen' ? styles.frozenPill : styles.chilledPill,
-                ]}
-              >
-                <Text style={styles.storagePillText}>
-                  {product.storageType === 'frozen' ? '-18°C' : 'Chilled'}
+
+          {/* Compact Weight + Rating + Stock Row */}
+          <View style={styles.specRow}>
+            <Text style={styles.weightText} numberOfLines={1}>
+              {product.weightOrSize || product.unit || '1 pack'}
+            </Text>
+            {typeof product.rating === 'number' && product.rating > 0 ? (
+              <View style={styles.ratingBadge}>
+                <Icon name="star" size={9.5} color="#F59E0B" />
+                <Text style={styles.ratingBadgeText}>{product.rating.toFixed(1)}</Text>
+              </View>
+            ) : (
+              <View style={styles.stockIndicator}>
+                <View
+                  style={[
+                    styles.stockDot,
+                    { backgroundColor: isInStock ? '#059669' : '#DC2626' },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.stockIndicatorText,
+                    { color: isInStock ? '#059669' : '#DC2626' },
+                  ]}
+                >
+                  {isInStock ? 'In Stock' : 'Out'}
                 </Text>
               </View>
             )}
-            {(product.isVeg !== undefined || product.isNonVeg) && (
-              <View
-                style={[
-                  styles.vegBox,
-                  { borderColor: product.isNonVeg || !product.isVeg ? '#991B1B' : '#10B981' },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.vegDot,
-                    { backgroundColor: product.isNonVeg || !product.isVeg ? '#991B1B' : '#10B981' },
-                  ]}
-                />
-              </View>
-            )}
           </View>
         </View>
 
-        {/* Brand if available */}
-        {product.brand && (
-          <Text style={styles.brandText} numberOfLines={1}>
-            {product.brand}
-          </Text>
-        )}
-
-        {/* Product Name */}
-        <Text style={styles.productName} numberOfLines={2}>
-          {product.name}
-        </Text>
-
-        {/* Weight or Size & Sugar Label & Variant Count */}
-        <View style={styles.specRow}>
-          <Text style={styles.weightText}>{product.weightOrSize}</Text>
-          {product.variants && product.variants.length > 0 && (
-            <View style={styles.variantBadge}>
-              <Text style={styles.variantBadgeText}>{product.variants.length} options</Text>
-            </View>
-          )}
-          {product.warranty && (
-            <View style={styles.warrantyBadge}>
-              <Text style={styles.warrantyBadgeText}>{product.warranty}</Text>
-            </View>
-          )}
-          {product.sugarLabel && (
-            <View
-              style={[
-                styles.sugarBadge,
-                product.sugarLabel === 'Sugar-Free' || product.sugarLabel === 'Zero Added Sugar'
-                  ? styles.sugarBadgeGreen
-                  : styles.sugarBadgeBlue,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sugarBadgeText,
-                  product.sugarLabel === 'Sugar-Free' || product.sugarLabel === 'Zero Added Sugar'
-                    ? styles.sugarBadgeTextGreen
-                    : styles.sugarBadgeTextBlue,
-                ]}
-                numberOfLines={1}
-              >
-                {product.sugarLabel}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Rating Row */}
-        <View style={styles.ratingRow}>
-          <Icon name="star" size={12} color="#F59E0B" />
-          <Text style={styles.ratingText}>{product.rating}</Text>
-          <Text style={styles.reviewsText}>({product.reviewsCount})</Text>
-        </View>
-
-        {/* Sample Identification (Price & Inventory) */}
-        {(product.isSamplePrice || product.isSampleStock) && (
-          <View style={styles.sampleRow}>
-            {product.isSamplePrice && (
-              <View style={styles.sampleBadge}>
-                <Text style={styles.sampleBadgeText}>Sample Price</Text>
-              </View>
-            )}
-            {product.isSampleStock && (
-              <View style={styles.sampleStockBadge}>
-                <Text style={styles.sampleStockText}>Stock: {product.stockCount} (Sample)</Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Price & Add to Cart Row */}
+        {/* Price & Green Add / Live Qty Stepper Row */}
         <View style={styles.bottomRow}>
           <View style={styles.priceContainer}>
             <Text style={styles.price}>₹{product.price}</Text>
-            {product.originalPrice && (
+            {product.originalPrice && product.originalPrice > product.price && (
               <Text style={styles.originalPrice}>
                 ₹{product.originalPrice}
               </Text>
             )}
           </View>
 
-          {/* Quantity Controls */}
-          {quantity === 0 ? (
-            <TouchableOpacity
-              style={styles.addButton}
-              onPress={(e) => {
-                e.stopPropagation?.();
-                addToCart(product);
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.addButtonText}>ADD</Text>
-              <Icon name="add" size={13} color="#059669" />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.qtyCounter}>
-              <TouchableOpacity
-                style={styles.qtyBtn}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  removeFromCart(product.id);
-                }}
-              >
-                <Icon name="remove" size={13} color="#FFFFFF" />
-              </TouchableOpacity>
-              <Text style={styles.qtyText}>{quantity}</Text>
-              <TouchableOpacity
-                style={styles.qtyBtn}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  addToCart(product);
-                }}
-              >
-                <Icon name="add" size={13} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-          )}
+          <QuantityControl product={product} size="sm" />
         </View>
       </View>
     </TouchableOpacity>
@@ -262,17 +166,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     overflow: 'hidden',
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
     elevation: 2,
-    marginBottom: 10,
+    marginBottom: 4,
   },
   imageContainer: {
-    height: 130,
+    height: 126,
     width: '100%',
     backgroundColor: '#F8FAFC',
     position: 'relative',
@@ -314,11 +218,13 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '800',
   },
-  wishlistBtn: {
+  wishlistWrap: {
     position: 'absolute',
     top: 6,
     right: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+  },
+  wishlistBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     width: 28,
     height: 28,
     borderRadius: 14,
@@ -383,15 +289,52 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#0F172A',
-    lineHeight: 18,
-    marginBottom: 3,
-    minHeight: 36,
+    lineHeight: 17,
+    minHeight: 34,
+    marginBottom: 4,
+  },
+  ratingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  ratingBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  brandDescText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: '#64748B',
+    marginBottom: 6,
+  },
+  stockIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  stockDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  stockIndicatorText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   weightText: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 4,
     fontSize: 11,
     fontWeight: '600',
     color: '#64748B',
-    marginBottom: 4,
+    marginBottom: 0,
   },
   variantBadge: {
     backgroundColor: '#EFF6FF',
@@ -459,26 +402,31 @@ const styles = StyleSheet.create({
   addButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#ECFDF5',
-    borderWidth: 1.5,
+    borderWidth: 1.2,
     borderColor: '#059669',
-    paddingHorizontal: 12,
-    paddingVertical: 5.5,
-    borderRadius: 8,
-    gap: 2,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  addButtonDisabled: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#CBD5E1',
   },
   addButtonText: {
     color: '#059669',
-    fontWeight: '800',
-    fontSize: 12,
+    fontWeight: '900',
+    fontSize: 11.5,
+    letterSpacing: 0.4,
   },
   qtyCounter: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#059669',
-    borderRadius: 8,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    paddingVertical: 3,
     gap: 6,
   },
   qtyBtn: {

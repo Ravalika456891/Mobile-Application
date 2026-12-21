@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0-prototype",
+  "isPrototypeMode": true,
+  "businessApprovalRequired": true,
+  "referrerRewardPoints": 100,
+  "refereeWelcomePoints": 50,
+  "minEligibleOrderRupees": 250,
+  "maxReferralsPerCustomer": 25,
+  "termsAndConditions": [
+    "Local Referral Prototype: Referral bonuses are preview reward points pending business approval and server-side fraud verification.",
+    "Self-referrals using your own code or duplicate accounts are strictly blocked.",
+    "Referral rewards are credited to QuickMart Rewards only after the referred friend completes their first eligible delivered order of at least ₹250.",
+    "Cancelled, failed, or refunded first orders do not qualify for referral points.",
+    "Each new customer may apply only one referral code before completing their first order.",
+    "Maximum 25 rewarded referrals per customer account."
+  ]
+}

@@ -12,17 +12,24 @@ import {
 } from 'react-native';
 import { Icon } from '../components/Icon';
 import { useApp } from '../context/AppContext';
+import { validateEmailAddress, validateStrongPassword } from '../services/authService';
 
 export const RegisterScreen: React.FC = () => {
-  const { register, setAuthScreen } = useApp();
+  const {
+    register,
+    setAuthScreen,
+    pendingCheckoutAfterAuth,
+    cancelAuthFlow,
+  } = useApp();
 
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [gender, setGender] = useState<'Male' | 'Female' | 'Other'>('Female');
-  const [agreeTerms, setAgreeTerms] = useState(true);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [agreeTerms, setAgreeTerms] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -30,40 +37,57 @@ export const RegisterScreen: React.FC = () => {
   const handleRegister = async () => {
     setErrorMessage(null);
 
-    if (!name.trim()) {
-      setErrorMessage('Please enter your full name.');
+    const cleanName = name.trim();
+    if (cleanName.length < 2) {
+      setErrorMessage('Please enter your full name (at least 2 characters).');
       return;
     }
 
     const cleanMobile = mobile.replace(/\D/g, '');
-    if (cleanMobile.length !== 10) {
-      setErrorMessage('Mobile number must be exactly 10 digits.');
+    if (cleanMobile.length !== 10 || !/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setErrorMessage('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
 
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !validateEmailAddress(cleanEmail)) {
+      setErrorMessage('Please enter a valid email address.');
+      return;
+    }
+
+    const pwCheck = validateStrongPassword(password);
+    if (!pwCheck.valid) {
+      setErrorMessage(
+        pwCheck.reason ||
+          'Password must be at least 8 characters with uppercase, lowercase, number, and special character.'
+      );
       return;
     }
 
     if (password !== confirmPassword) {
-      setErrorMessage('Passwords do not match.');
+      setErrorMessage('Passwords do not match. Please re-enter carefully.');
       return;
     }
 
     if (!agreeTerms) {
-      setErrorMessage('Please agree to terms & conditions.');
+      setErrorMessage('Please accept the Terms & Conditions to register.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await register(name.trim(), cleanMobile, password);
-      if (!res.success) {
-        setErrorMessage(res.error || 'Failed to create account.');
+      const res = await register(cleanName, cleanMobile, password, cleanEmail);
+      if (!res || !res.success) {
+        setErrorMessage(res?.error || 'Failed to create account.');
       }
-    } catch {
-      setErrorMessage('An unexpected registration error occurred.');
+    } catch (err: any) {
+      console.warn(
+        '[AuthDiag][RegisterScreen] exception:',
+        err?.name || 'Error',
+        err?.code || 'none',
+        err?.message || ''
+      );
+      setErrorMessage('Could not create your account right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -82,9 +106,30 @@ export const RegisterScreen: React.FC = () => {
         <View style={styles.header}>
           <Text style={styles.title}>Create Account</Text>
           <Text style={styles.subtitle}>
-            Sign up for ultra-fast 10-minute grocery delivery
+            Create your QuickMart account and enjoy a smarter shopping experience.
           </Text>
         </View>
+
+        {pendingCheckoutAfterAuth && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              backgroundColor: '#ECFDF5',
+              borderWidth: 1,
+              borderColor: '#A7F3D0',
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 14,
+              gap: 8,
+            }}
+          >
+            <Icon name="cart-outline" size={18} color="#059669" />
+            <Text style={{ color: '#065F46', fontSize: 12.5, fontWeight: '600', flex: 1 }}>
+              Your cart items are saved — create an account to return straight to checkout.
+            </Text>
+          </View>
+        )}
 
         {errorMessage && (
           <View style={styles.errorBox}>
@@ -101,8 +146,9 @@ export const RegisterScreen: React.FC = () => {
               <Icon name="person" size={18} color="#9CA3AF" style={styles.inputIcon} />
               <TextInput
                 style={styles.textInput}
-                placeholder="e.g. Ravalika"
+                placeholder="e.g. Ravalika Sharma"
                 placeholderTextColor="#9CA3AF"
+                autoCapitalize="words"
                 value={name}
                 onChangeText={(t) => {
                   setName(t);
@@ -112,7 +158,7 @@ export const RegisterScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* Mobile */}
+          {/* Mobile Number */}
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Mobile Number (10 digits)</Text>
             <View style={styles.inputContainer}>
@@ -121,7 +167,7 @@ export const RegisterScreen: React.FC = () => {
               </View>
               <TextInput
                 style={styles.textInput}
-                placeholder="10-digit number"
+                placeholder="10-digit mobile number"
                 placeholderTextColor="#9CA3AF"
                 keyboardType="phone-pad"
                 maxLength={10}
@@ -134,42 +180,38 @@ export const RegisterScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* Gender */}
+          {/* Email Address */}
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Gender</Text>
-            <View style={styles.genderRow}>
-              {(['Female', 'Male', 'Other'] as const).map((g) => (
-                <TouchableOpacity
-                  key={g}
-                  style={[
-                    styles.genderPill,
-                    gender === g && styles.genderPillActive,
-                  ]}
-                  onPress={() => setGender(g)}
-                >
-                  <Text
-                    style={[
-                      styles.genderText,
-                      gender === g && styles.genderTextActive,
-                    ]}
-                  >
-                    {g}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+            <Text style={styles.inputLabel}>Email Address</Text>
+            <View style={styles.inputContainer}>
+              <Icon name="chatbubble" size={17} color="#9CA3AF" style={styles.inputIcon} />
+              <TextInput
+                style={styles.textInput}
+                placeholder="you@example.com"
+                placeholderTextColor="#9CA3AF"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={email}
+                onChangeText={(t) => {
+                  setEmail(t);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+              />
             </View>
           </View>
 
           {/* Password */}
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Create Password</Text>
+            <Text style={styles.inputLabel}>Password</Text>
             <View style={styles.inputContainer}>
               <Icon name="lock-closed-outline" size={18} color="#9CA3AF" style={styles.inputIcon} />
               <TextInput
                 style={styles.textInput}
-                placeholder="At least 6 characters"
+                placeholder="Min 8 chars (A-z, 0-9, @#$)"
                 placeholderTextColor="#9CA3AF"
                 secureTextEntry={!showPassword}
+                autoCapitalize="none"
                 value={password}
                 onChangeText={(t) => {
                   setPassword(t);
@@ -196,45 +238,70 @@ export const RegisterScreen: React.FC = () => {
               <Icon name="lock-closed-outline" size={18} color="#9CA3AF" style={styles.inputIcon} />
               <TextInput
                 style={styles.textInput}
-                placeholder="Re-enter password"
+                placeholder="Re-enter your password"
                 placeholderTextColor="#9CA3AF"
-                secureTextEntry={!showPassword}
+                secureTextEntry={!showConfirmPassword}
+                autoCapitalize="none"
                 value={confirmPassword}
                 onChangeText={(t) => {
                   setConfirmPassword(t);
                   if (errorMessage) setErrorMessage(null);
                 }}
               />
+              <TouchableOpacity
+                onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Icon
+                  name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={18}
+                  color="#6B7280"
+                />
+              </TouchableOpacity>
             </View>
           </View>
 
-          {/* Terms checkbox */}
+          {/* Terms and Conditions Checkbox */}
           <TouchableOpacity
             style={styles.termsRow}
-            onPress={() => setAgreeTerms(!agreeTerms)}
+            onPress={() => {
+              setAgreeTerms(!agreeTerms);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            activeOpacity={0.8}
           >
             <View style={[styles.checkbox, agreeTerms && styles.checkboxActive]}>
               {agreeTerms && <Icon name="checkmark-circle" size={16} color="#FFFFFF" />}
             </View>
             <Text style={styles.termsText}>
-              I agree to MyGroceries Terms & Conditions & Privacy Policy
+              I agree to QuickMart Terms & Conditions and Privacy Policy
             </Text>
           </TouchableOpacity>
 
-          {/* Submit */}
+          {/* Register Button */}
           <TouchableOpacity
             style={[styles.submitButton, loading && styles.buttonDisabled]}
             onPress={handleRegister}
             disabled={loading}
+            activeOpacity={0.85}
           >
             {loading ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.submitButtonText}>Create My Account</Text>
+              <Text style={styles.submitButtonText}>Register</Text>
             )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.guestBtn}
+            onPress={cancelAuthFlow}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.guestBtnText}>Continue Shopping as Guest</Text>
           </TouchableOpacity>
         </View>
 
+        {/* Already have an account option */}
         <View style={styles.switchAuthRow}>
           <Text style={styles.switchAuthText}>Already have an account? </Text>
           <TouchableOpacity onPress={() => setAuthScreen('login')}>
@@ -254,11 +321,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 30,
+    paddingTop: 26,
     paddingBottom: 40,
   },
   header: {
-    marginBottom: 20,
+    marginBottom: 18,
   },
   title: {
     fontSize: 26,
@@ -278,7 +345,7 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
     borderRadius: 12,
     padding: 12,
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 8,
   },
   errorText: {
@@ -288,16 +355,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   form: {
-    marginBottom: 16,
+    marginBottom: 12,
   },
   inputGroup: {
-    marginBottom: 14,
+    marginBottom: 13,
   },
   inputLabel: {
     fontSize: 13,
     fontWeight: '700',
     color: '#374151',
-    marginBottom: 6,
+    marginBottom: 5,
   },
   inputContainer: {
     flexDirection: 'row',
@@ -328,33 +395,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#111827',
     fontWeight: '600',
-  },
-  genderRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  genderPill: {
-    flex: 1,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F9FAFB',
-  },
-  genderPillActive: {
-    borderColor: '#059669',
-    backgroundColor: '#ECFDF5',
-  },
-  genderText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#4B5563',
-  },
-  genderTextActive: {
-    color: '#059669',
-    fontWeight: '800',
   },
   termsRow: {
     flexDirection: 'row',
@@ -387,7 +427,7 @@ const styles = StyleSheet.create({
     height: 50,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 6,
+    marginTop: 4,
   },
   buttonDisabled: {
     opacity: 0.6,
@@ -397,10 +437,22 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
+  guestBtn: {
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  guestBtnText: {
+    color: '#6B7280',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   switchAuthRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: 4,
   },
   switchAuthText: {
     fontSize: 13,

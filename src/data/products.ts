@@ -1,4 +1,8 @@
 import { Category, Product, Coupon } from '../types';
+import { PERSONAL_CARE_PRODUCTS } from './personalCare';
+import { MASTER_CATALOG_PRODUCTS } from './masterCatalog';
+import { DRY_FRUITS_PRODUCTS } from './dryFruits';
+import { MULTI_PLATFORM_PRODUCTS } from './multiPlatform';
 import {
   CATEGORIES,
   PHASE1_CATEGORIES,
@@ -59,7 +63,7 @@ export const AVAILABLE_COUPONS: Coupon[] = [
   { code: 'WELCOME10', discountPercentage: 10, maxDiscount: 50, minOrder: 199, description: '10% instant discount for new MyGroceries members' },
 ];
 
-export const PRODUCTS: Product[] = [
+const ALL_RAW_PRODUCTS: Product[] = [
   // ----------------- FRUITS AND VEGETABLES -----------------
   {
     id: 'fv-1',
@@ -2415,13 +2419,79 @@ export const PRODUCTS: Product[] = [
 
   // ----------------- COMPLETE MARKETPLACE CATEGORIES (10 NEW CATEGORIES) -----------------
   ...MARKETPLACE_ADDITIONAL_PRODUCTS,
+  ...LIFESTYLE_MARKETPLACE_PRODUCTS,
 
   // ----------------- PHASE 1: CORE SHOPPING FOOD & GROCERY PRODUCTS -----------------
   ...PHASE1_FOOD_PRODUCTS,
 
-  // ----------------- PHASE 2 & 3: LIFESTYLE & EVERYDAY MARKETPLACE PRODUCTS -----------------
-  ...LIFESTYLE_MARKETPLACE_PRODUCTS,
+  // ----------------- PERSONAL CARE DEDICATED CATALOG (8 SUBCATEGORIES, 47 PRODUCTS) -----------------
+  ...PERSONAL_CARE_PRODUCTS,
+
+  // ----------------- MASTER 10-DEPARTMENT CATALOG (CAFÉ, ELECTRONICS, FASHION, GIFTING) -----------------
+  ...MASTER_CATALOG_PRODUCTS,
+
+  // ----------------- 29TH CORE CATEGORY: DRY FRUITS, NUTS & SEEDS (16 PRODUCTS) -----------------
+  ...DRY_FRUITS_PRODUCTS,
+
+  // ----------------- MULTI-PLATFORM SUPERSTORE (AMAZON/FLIPKART/MYNTRA/NYKAA/BIGBASKET) -----------------
+  ...MULTI_PLATFORM_PRODUCTS,
+
 ];
+
+// Safe deduplication by unique id + normalized (name + weight + category) fingerprint
+// Preserves canonical first-seen IDs so existing carts, favorites, and orders are never broken.
+// Also assigns a unique deterministic SKU and multi-collection membership to every product.
+const _seenProductIds = new Set<string>();
+const _seenFingerprints = new Set<string>();
+const _seenSkus = new Set<string>();
+let _duplicatesResolved = 0;
+
+export const PRODUCTS: Product[] = ALL_RAW_PRODUCTS.reduce<Product[]>((acc, p) => {
+  const idKey = String(p.id || '').trim();
+  const fpKey = `${String(p.name || '').trim().toLowerCase()}|${String(p.weightOrSize || '').trim().toLowerCase()}|${String(p.category || '').trim().toLowerCase()}`;
+  if (!idKey || _seenProductIds.has(idKey) || _seenFingerprints.has(fpKey)) {
+    _duplicatesResolved++;
+    return acc;
+  }
+  _seenProductIds.add(idKey);
+  _seenFingerprints.add(fpKey);
+
+  const catPrefix = String(p.category || 'GEN')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 4)
+    .toUpperCase();
+  const rawSku = String(p.sku || `QM-${catPrefix}-${idKey.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`);
+  let uniqueSku = rawSku;
+  let suffix = 2;
+  while (_seenSkus.has(uniqueSku)) {
+    uniqueSku = `${rawSku}-${suffix++}`;
+  }
+  _seenSkus.add(uniqueSku);
+
+  const collections = Array.isArray(p.collections) && p.collections.length > 0
+    ? p.collections
+    : [String(p.category), ...(p.originalPrice && p.originalPrice > p.price ? ['deals'] : [])];
+
+  acc.push({
+    ...p,
+    sku: uniqueSku,
+    collections,
+  });
+  return acc;
+}, []);
+
+export const CATALOG_DEDUP_STATS = {
+  rawCount: ALL_RAW_PRODUCTS.length,
+  uniqueCount: PRODUCTS.length,
+  duplicatesResolved: _duplicatesResolved,
+};
+
+export const getProductsByCollection = (collectionKey: string): Product[] =>
+  PRODUCTS.filter(
+    (p) =>
+      Array.isArray(p.collections) &&
+      p.collections.includes(collectionKey)
+  );
 
 export * from './FruitProduct';
 export { fruits, popularFruits, searchFruits } from './quickmart_fruits';

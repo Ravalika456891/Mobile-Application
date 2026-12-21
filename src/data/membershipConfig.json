@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0-prototype",
+  "isPrototypeMode": true,
+  "businessApprovalRequired": true,
+  "plans": [
+    {
+      "id": "plus-monthly",
+      "name": "QuickMart Plus Monthly",
+      "priceRupees": 99,
+      "durationDays": 30,
+      "badge": "STARTER",
+      "freeDeliveryMinOrderRupees": 99,
+      "waiveHandlingMinOrderRupees": 299,
+      "rewardPointsMultiplier": 2,
+      "welcomeBonusPoints": 50,
+      "benefits": [
+        "Free delivery on orders ₹99+",
+        "2x QuickMart Reward Points on eligible orders",
+        "50 welcome reward points on activation",
+        "Priority customer support"
+      ]
+    },
+    {
+      "id": "plus-quarterly",
+      "name": "QuickMart Plus Quarterly",
+      "priceRupees": 249,
+      "durationDays": 90,
+      "badge": "BEST VALUE",
+      "freeDeliveryMinOrderRupees": 99,
+      "waiveHandlingMinOrderRupees": 199,
+      "rewardPointsMultiplier": 2,
+      "welcomeBonusPoints": 100,
+      "benefits": [
+        "Free delivery on orders ₹99+",
+        "Zero handling fee on orders ₹199+",
+        "2x QuickMart Reward Points on eligible orders",
+        "100 welcome reward points on activation"
+      ]
+    },
+    {
+      "id": "plus-annual",
+      "name": "QuickMart Plus Annual",
+      "priceRupees": 799,
+      "durationDays": 365,
+      "badge": "MAX SAVINGS",
+      "freeDeliveryMinOrderRupees": 49,
+      "waiveHandlingMinOrderRupees": 0,
+      "rewardPointsMultiplier": 2,
+      "welcomeBonusPoints": 250,
+      "benefits": [
+        "Free delivery on orders ₹49+",
+        "Zero handling fee on all orders",
+        "2x QuickMart Reward Points on eligible orders",
+        "250 welcome reward points on activation"
+      ]
+    }
+  ],
+  "termsAndConditions": [
+    "Local Membership Prototype: Plan pricing, benefits, and activation are local previews pending business approval and server-side subscription billing.",
+    "No real payment or recurring card/UPI charge is executed in prototype mode.",
+    "Cancelling auto-renewal keeps your active benefits until the end of the current billing period.",
+    "Membership reward multipliers and fee waivers apply only to eligible grocery & essentials orders and require server-side verification in production."
+  ]
+}

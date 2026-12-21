@@ -1,48 +1,90 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+# QuickMart — Unified .gitignore (Expo / React Native / NestJS / Prisma / Admin Portal)
 
-# dependencies
+# Dependencies
 node_modules/
+backend-api/node_modules/
+admin-dashboard/node_modules/
+delivery-partner/node_modules/
+functions/node_modules/
 
-# Expo
+# Expo & Build Outputs
 .expo/
 dist/
 web-build/
 expo-env.d.ts
+backend-api/dist/
+admin-dashboard/dist/
+delivery-partner/dist/
+delivery-partner/.expo/
+functions/lib/
+coverage/
+backend-api/coverage/
 
-# Native
+# Generated Native Folders & Release Artifacts
+/ios
+/android
+delivery-partner/android/
+delivery-partner/ios/
+*.apk
+*.aab
+*.ipa
+*.zip
+
+# Signing Keystores, Certificates & Provisioning
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
+*.pem
 *.mobileprovision
 
-# Metro
-.metro-health-check*
-
-# debug
-npm-debug.*
-yarn-debug.*
-yarn-error.*
-
-# macOS
-.DS_Store
-*.pem
-
-# local env files
+# Environment Files (Keep *.example templates tracked)
+.env
+.env.*
 .env*.local
+!.env.example
+!.env.*.example
+backend-api/.env
+backend-api/.env.*
+!backend-api/.env.example
+!backend-api/.env.*.example
+admin-dashboard/.env
+admin-dashboard/.env.*
+!admin-dashboard/.env.example
+!admin-dashboard/.env.*.example
+functions/.env
+functions/.env.*
+!functions/.env.example
 
-# typescript
-*.tsbuildinfo
-
-# generated native folders
-/ios
-/android
-
-.vercel
-
-# Firebase Service Account & Administrator Credentials
+# Credentials, API Keys & Exports (NEVER COMMIT)
 serviceAccountKey*.json
 *adminsdk*.json
 credentials.json
+*secret*.json
+rzp-key*.csv
+*.csv
+
+# Local Databases & Customer Data Exports
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Tooling, Metro, Deployment Cache & OS Files
+.metro-health-check*
+.vercel/
+admin-dashboard/.vercel/
+*.tsbuildinfo
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+Thumbs.db
+tmp/
+temp/

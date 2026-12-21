@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,10 +7,15 @@ import {
   TouchableOpacity,
   TextInput,
   Image,
+  ActivityIndicator,
 } from 'react-native';
 import { Icon } from '../components/Icon';
 import { useApp } from '../context/AppContext';
-import { CategoryBar } from '../components/CategoryBar';
+import {
+  useResponsiveLayout,
+  computeCategoryGridLayout,
+  CATEGORY_GRID_GAP,
+} from '../hooks/useResponsiveLayout';
 import { BannerCarousel } from '../components/BannerCarousel';
 import { ProductCard } from '../components/ProductCard';
 import {
@@ -18,8 +23,6 @@ import {
   VEGETABLE_SUBCATEGORIES,
   VegetableSubcategory,
   CATEGORIES,
-  PHASE1_CATEGORIES,
-  getCategorySubcategories,
 } from '../data/products';
 import {
   SNACK_SUBCATEGORIES,
@@ -29,10 +32,30 @@ import {
   SNACK_DIETARY_PREFERENCES,
   SNACK_SORT_OPTIONS,
 } from '../data/snacks';
+import { MASTER_DEPARTMENTS, MasterDepartmentId } from '../data/masterCatalog';
 import { Product } from '../types';
-import { mapCategoryToLegacy } from '../services/database';
+import { resolveProductImageSource } from '../utils/imageRegistry';
+import { searchProductsMultilingual } from '../services/multilingualSearchService';
+import {
+  isAllCategory,
+  matchesProductCategory,
+  matchesProductSubcategory,
+  getEffectiveSubcategories,
+  resolveCategoryMeta,
+} from '../services/categoryFilterService';
+import { isBackendConfigured, QuickMartBackendApi } from '../services/apiClient';
 
 type VegSortOption = 'popular' | 'price-asc' | 'price-desc' | 'rating';
+type HomeQuickFilter = 'all' | 'express' | 'deals' | 'under50' | 'topRated';
+
+const CATEGORY_TILE_TINTS = [
+  '#ECFDF5',
+  '#EFF6FF',
+  '#FEF3C7',
+  '#FCE7F3',
+  '#F3E8FF',
+  '#ECFEFF',
+];
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -43,11 +66,59 @@ export const HomeScreen: React.FC = () => {
     setSearchQuery,
     setSelectedCategory,
     setActiveTab,
+    setSupportInitialTab,
+    setPendingProductRequestQuery,
     recentlyViewed,
   } = useApp();
 
   const [filterVegOnly, setFilterVegOnly] = useState(false);
   const [filterFastDelivery, setFilterFastDelivery] = useState(false);
+  const [visibleCatalogCount, setVisibleCatalogCount] = useState(20);
+  const [deferredReady, setDeferredReady] = useState(false);
+  const [showAllBestSellers, setShowAllBestSellers] = useState(false);
+  const [homeQuickFilter, setHomeQuickFilter] = useState<HomeQuickFilter>('all');
+  const [homeDepartment, setHomeDepartment] = useState<'all' | MasterDepartmentId>('all');
+  const [homeGridLimit, setHomeGridLimit] = useState(12);
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const mainScrollRef = useRef<ScrollView>(null);
+  const essentialsSectionYRef = useRef(0);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetryTick, setSearchRetryTick] = useState(0);
+  const [remoteMatchedProducts, setRemoteMatchedProducts] = useState<Product[] | null>(null);
+  const searchReqSeqRef = useRef(0);
+  const searchCacheRef = useRef<Map<string, Product[]>>(new Map());
+  const homeDeptCacheRef = useRef<Map<string, Product[]>>(new Map());
+
+  const { viewportWidth, contentWidth, isTablet, isDesktop, productColumns } =
+    useResponsiveLayout();
+  const effectiveWidth = measuredWidth > 0 ? measuredWidth : contentWidth;
+  const horizontalPad = isTablet || isDesktop ? 16 : 12;
+  const availableInnerWidth = Math.max(260, effectiveWidth - horizontalPad * 2);
+
+  const categoryGrid = useMemo(
+    () =>
+      computeCategoryGridLayout(
+        availableInnerWidth,
+        viewportWidth,
+        CATEGORY_GRID_GAP
+      ),
+    [availableInnerWidth, viewportWidth]
+  );
+
+  const gridCardWidth = useMemo(
+    () =>
+      Math.max(
+        136,
+        Math.floor(
+          (availableInnerWidth - (productColumns - 1) * 10 - 0.5) /
+            productColumns
+        )
+      ),
+    [availableInnerWidth, productColumns]
+  );
+
+  const railCardWidth = isDesktop ? 188 : isTablet ? 174 : 158;
 
   // Dedicated Category Screen States (for all 16 categories)
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
@@ -55,9 +126,9 @@ export const HomeScreen: React.FC = () => {
   const [categorySortBy, setCategorySortBy] = useState('Popularity');
 
   useEffect(() => {
-    setSelectedSubcategory('All');
-    setCategorySearchQuery('');
-  }, [selectedCategory]);
+    const timer = setTimeout(() => setDeferredReady(true), 60);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Dedicated Vegetables Screen States
   const [selectedVegSubcategory, setSelectedVegSubcategory] =
@@ -75,27 +146,220 @@ export const HomeScreen: React.FC = () => {
   const [snackDietaryFilter, setSnackDietaryFilter] = useState('All');
   const [snackSortBy, setSnackSortBy] = useState('Popularity');
 
+  useEffect(() => {
+    setSelectedSubcategory('All');
+    setCategorySearchQuery('');
+    setCategorySortBy('Popularity');
+    setVegSearchQuery('');
+    setSelectedVegSubcategory('All Vegetables');
+    setVegSortBy('popular');
+    setSnackSearchQuery('');
+    setSelectedSnackSubcategory('All Snacks');
+    setSnackBrandFilter('All Brands');
+    setSnackPriceFilter('All Prices');
+    setSnackFlavourFilter('All Flavours');
+    setSnackDietaryFilter('All');
+    setSnackSortBy('Popularity');
+    setFilterVegOnly(false);
+    setFilterFastDelivery(false);
+    setVisibleCatalogCount(20);
+    setShowAllBestSellers(false);
+    setHomeGridLimit(12);
+  }, [selectedCategory]);
+
+  useEffect(() => {
+    setVisibleCatalogCount(20);
+    setShowAllBestSellers(false);
+    if (searchQuery.trim().length > 0) {
+      mainScrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [searchQuery]);
+
+  const productsRef = useRef<Product[]>(products);
+  productsRef.current = products;
+
+  // Clear home department product cache if catalog refreshes
+  useEffect(() => {
+    homeDeptCacheRef.current.clear();
+  }, [products]);
+
   const isSearching = searchQuery.trim().length > 0;
+
+  // Debounced / cancellable backend search sync with separate category+query cache
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      searchReqSeqRef.current += 1;
+      setSearchLoading(false);
+      setSearchError(null);
+      setRemoteMatchedProducts(null);
+      return;
+    }
+
+    if (!isBackendConfigured()) {
+      setSearchLoading(false);
+      setSearchError(null);
+      setRemoteMatchedProducts(null);
+      return;
+    }
+
+    const cacheKey = `${selectedCategory}::${trimmed.toLowerCase()}`;
+    const cached = searchCacheRef.current.get(cacheKey);
+    if (cached) {
+      setRemoteMatchedProducts(cached);
+      setSearchLoading(false);
+      setSearchError(null);
+      return;
+    }
+
+    const reqId = ++searchReqSeqRef.current;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    setSearchLoading(true);
+    setSearchError(null);
+
+    const timer = setTimeout(() => {
+      QuickMartBackendApi.searchCatalog(trimmed, {
+        categoryId: !isAllCategory(selectedCategory) ? selectedCategory : undefined,
+        limit: 40,
+        signal: controller?.signal,
+        timeoutMs: 2500,
+      }).then((res) => {
+        if (reqId !== searchReqSeqRef.current || res.aborted) return;
+        setSearchLoading(false);
+        if (!res.ok) {
+          if (res.status === 0) {
+            setSearchError(res.error || 'Unable to reach QuickMart search service.');
+          }
+          return;
+        }
+        const rawList = Array.isArray(res.data?.results) ? res.data.results : [];
+        const currentCatalog = productsRef.current;
+        const mapped: Product[] = rawList
+          .map((rp: any) => currentCatalog.find((p) => p.id === rp.id))
+          .filter(Boolean) as Product[];
+        searchCacheRef.current.set(cacheKey, mapped);
+        setRemoteMatchedProducts(mapped);
+      });
+    }, 120);
+
+    return () => {
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [searchQuery, selectedCategory, searchRetryTick]);
 
   const displayCategories = useMemo(
     () => (categories && categories.length > 0 ? categories : CATEGORIES).filter((c) => c.id !== 'all'),
     [categories]
   );
 
-  const currentCatObj = useMemo(
+  const homepageCategories = useMemo(() => {
+    const count =
+      categoryGrid.columns >= 6
+        ? 12
+        : categoryGrid.columns === 5
+          ? 10
+          : categoryGrid.columns === 4
+            ? 8
+            : categoryGrid.columns === 3
+              ? 9
+              : 6;
+    return displayCategories.slice(0, Math.min(displayCategories.length, count));
+  }, [displayCategories, categoryGrid.columns]);
+
+  const hotDealsProducts = useMemo(
+    () =>
+      products
+        .filter((p) => p.originalPrice && p.originalPrice > p.price && p.inStock !== false)
+        .sort((a, b) => {
+          const discA = (a.originalPrice! - a.price) / a.originalPrice!;
+          const discB = (b.originalPrice! - b.price) / b.originalPrice!;
+          return discB - discA;
+        })
+        .slice(0, 10),
+    [products]
+  );
+
+  const bestSellersProducts = useMemo(
+    () =>
+      [...products]
+        .sort((a, b) => (b.reviewsCount || 0) - (a.reviewsCount || 0)),
+    [products]
+  );
+
+  const everydayEssentials = useMemo(() => {
+    const cacheKey = `${homeDepartment}::${homeQuickFilter}`;
+    const cached = homeDeptCacheRef.current.get(cacheKey);
+    if (cached) return cached;
+
+    const deptFiltered = isAllCategory(homeDepartment)
+      ? bestSellersProducts
+      : bestSellersProducts.filter((p) => matchesProductCategory(p, homeDepartment));
+
+    let computed: Product[];
+    switch (homeQuickFilter) {
+      case 'express':
+        computed = deptFiltered
+          .filter((p) => (p.deliveryTimeMins || 10) <= 10 && p.inStock !== false)
+          .sort(
+            (a, b) =>
+              (a.deliveryTimeMins || 10) - (b.deliveryTimeMins || 10) ||
+              (b.reviewsCount || 0) - (a.reviewsCount || 0)
+          );
+        break;
+      case 'deals':
+        computed = [...deptFiltered]
+          .filter((p) => p.originalPrice && p.originalPrice > p.price)
+          .sort((a, b) => {
+            const discA = (a.originalPrice! - a.price) / a.originalPrice!;
+            const discB = (b.originalPrice! - b.price) / b.originalPrice!;
+            return discB - discA;
+          });
+        break;
+      case 'under50':
+        computed = deptFiltered.filter((p) => p.price <= 50);
+        break;
+      case 'topRated':
+        computed = [...deptFiltered]
+          .filter((p) => (p.rating || 0) >= 4.7)
+          .sort((a, b) => (b.rating || 0) - (a.rating || 0));
+        break;
+      case 'all':
+      default:
+        computed = deptFiltered;
+        break;
+    }
+
+    homeDeptCacheRef.current.set(cacheKey, computed);
+    return computed;
+  }, [bestSellersProducts, homeQuickFilter, homeDepartment]);
+
+  const currentCatVisual = useMemo(
     () => (categories && categories.length > 0 ? categories : CATEGORIES).find((c) => c.id === selectedCategory),
     [categories, selectedCategory]
   );
 
-  const currentSubcategories = useMemo(() => {
-    if (!currentCatObj || !currentCatObj.subcategories) {
-      return getCategorySubcategories(selectedCategory);
-    }
-    return currentCatObj.subcategories;
-  }, [currentCatObj, selectedCategory]);
+  const currentCatObj = useMemo(
+    () => resolveCategoryMeta(selectedCategory, categories),
+    [categories, selectedCategory]
+  );
+
+  const categoryBaseProducts = useMemo(() => {
+    if (isAllCategory(selectedCategory)) return products;
+    return products.filter((p) => matchesProductCategory(p, selectedCategory));
+  }, [products, selectedCategory]);
+
+  const currentSubcategories = useMemo(
+    () => getEffectiveSubcategories(categoryBaseProducts, currentCatObj.subcategories),
+    [categoryBaseProducts, currentCatObj.subcategories]
+  );
 
   const trendingProducts = useMemo(
-    () => products.filter((p) => (p.originalPrice && p.originalPrice > p.price) || p.rating >= 4.8).slice(0, 10),
+    () =>
+      [...products]
+        .filter((p) => p.id === '101' || (p.originalPrice && p.originalPrice > p.price) || p.rating >= 4.8)
+        .sort((a, b) => (a.id === '101' ? -1 : b.id === '101' ? 1 : 0))
+        .slice(0, 10),
     [products]
   );
 
@@ -110,43 +374,36 @@ export const HomeScreen: React.FC = () => {
     [products]
   );
 
-  // Popular Farm Fruits: Top 10 fruits
+  // Popular Farm Fruits: Top 10 fruits (includes live Firestore Apple Doc 101 first)
   const popularFarmFruits = useMemo(
-    () => products.filter((p) => p.category === 'fruits').slice(0, 10),
+    () =>
+      [...products]
+        .filter(
+          (p) =>
+            p.id === '101' ||
+            p.category === 'fruits' ||
+            (p.category === 'fruits-vegetables' && p.subcategory.toLowerCase().includes('fruit'))
+        )
+        .sort((a, b) => (a.id === '101' ? -1 : b.id === '101' ? 1 : 0))
+        .slice(0, 10),
     [products]
   );
 
-  // General Category Products Filtered & Sorted (for any of the 13 Phase 1 & marketplace categories)
+  // General Category Products Filtered & Sorted (for any of the categories & departments)
   const categoryProducts = useMemo(() => {
-    const targetCats = mapCategoryToLegacy(selectedCategory);
-    let list = products.filter((p) => {
-      if (selectedCategory === 'fruits') {
-        return (
-          p.category === 'fruits' ||
-          (p.category === 'fruits-vegetables' &&
-            (p.subcategory.toLowerCase().includes('fruit') ||
-              p.tags?.some((t) => t.toLowerCase().includes('fruit'))))
-        );
-      }
-      return targetCats.includes(p.category);
-    });
+    let list = [...categoryBaseProducts];
 
-    // Subcategory filter
+    // Subcategory filter (handles normalized synonyms cleanly)
     if (selectedSubcategory !== 'All') {
-      list = list.filter((p) => p.subcategory.toLowerCase() === selectedSubcategory.toLowerCase());
+      list = list.filter((p) => matchesProductSubcategory(p, selectedSubcategory));
     }
 
     // In-category search filter
     if (categorySearchQuery.trim().length > 0) {
-      const q = categorySearchQuery.toLowerCase().trim();
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.subcategory.toLowerCase().includes(q) ||
-          (p.brand && p.brand.toLowerCase().includes(q)) ||
-          p.tags?.some((t) => t.toLowerCase().includes(q))
+      const searchHits = searchProductsMultilingual(list, categorySearchQuery, categories).map(
+        (r) => r.product
       );
+      list = searchHits;
     }
 
     // Fast delivery filter
@@ -260,9 +517,9 @@ export const HomeScreen: React.FC = () => {
     vegSortBy,
   ]);
 
-  // Dedicated Snacks Products List
+  // Dedicated Snacks Products List (matches both legacy 'snacks' & canonical 'snacks-munchies')
   const snackProducts = useMemo(() => {
-    return products.filter((p) => p.category === 'snacks');
+    return products.filter((p) => matchesProductCategory(p, 'snacks'));
   }, [products]);
 
   // Filtered & Sorted Snacks List for Dedicated Snacks View
@@ -370,27 +627,27 @@ export const HomeScreen: React.FC = () => {
 
   // Promotional Carousels for Homepage (Section 8 Prompt)
   const bestsellingChips = useMemo(
-    () => snackProducts.filter((p) => p.subcategory === 'Chips & Crisps'),
+    () => snackProducts.filter((p) => p.subcategory === 'Chips & Crisps').slice(0, 8),
     [snackProducts]
   );
 
   const chocolateLovers = useMemo(
-    () => snackProducts.filter((p) => p.subcategory === 'Chocolates'),
+    () => snackProducts.filter((p) => p.subcategory === 'Chocolates').slice(0, 8),
     [snackProducts]
   );
 
   const snacksUnder50 = useMemo(
-    () => snackProducts.filter((p) => p.price <= 50),
+    () => snackProducts.filter((p) => p.price <= 50).slice(0, 8),
     [snackProducts]
   );
 
   const popularNamkeen = useMemo(
-    () => snackProducts.filter((p) => p.subcategory === 'Namkeen & Indian Snacks'),
+    () => snackProducts.filter((p) => p.subcategory === 'Namkeen & Indian Snacks').slice(0, 8),
     [snackProducts]
   );
 
   const healthySnacks = useMemo(
-    () => snackProducts.filter((p) => p.subcategory === 'Healthy Snacks'),
+    () => snackProducts.filter((p) => p.subcategory === 'Healthy Snacks').slice(0, 8),
     [snackProducts]
   );
 
@@ -398,43 +655,33 @@ export const HomeScreen: React.FC = () => {
     () =>
       [...snackProducts]
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-        .slice(0, 10),
+        .slice(0, 8),
     [snackProducts]
   );
 
   const specialSnackCombos = useMemo(
-    () => snackProducts.filter((p) => p.tags?.some((t) => t.toLowerCase().includes('combo'))),
+    () => snackProducts.filter((p) => p.tags?.some((t) => t.toLowerCase().includes('combo'))).slice(0, 8),
     [snackProducts]
   );
 
-  // General Filtered Products (for search and non-vegetables categories)
+  // General Filtered Products (supports English, Telugu, Hindi, transliteration, brand & category search)
   const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      if (isSearching) {
-        const q = searchQuery.toLowerCase();
-        const matchName = p.name.toLowerCase().includes(q);
-        const matchDesc = p.description.toLowerCase().includes(q);
-        const matchSub = p.subcategory.toLowerCase().includes(q);
-        const matchTags = p.tags?.some((t) => t.toLowerCase().includes(q));
-        if (!matchName && !matchDesc && !matchSub && !matchTags) return false;
-      }
+    const localSearchResults = isSearching
+      ? searchProductsMultilingual(products, searchQuery, categories).map((r) => r.product)
+      : products;
 
-      if (selectedCategory === 'fruits') {
-        const isFruit =
-          p.category === 'fruits' ||
-          (p.category === 'fruits-vegetables' &&
-            (p.subcategory.toLowerCase().includes('fruit') ||
-              p.tags?.some((t) => t.toLowerCase().includes('fruit'))));
-        if (!isFruit) return false;
-      } else if (selectedCategory === 'vegetables') {
-        const isVeggie =
-          p.category === 'vegetables' ||
-          (p.category === 'fruits-vegetables' &&
-            !p.subcategory.toLowerCase().includes('fruit'));
-        if (!isVeggie) return false;
-      } else if (selectedCategory !== 'all') {
-        const targetCats = mapCategoryToLegacy(selectedCategory);
-        if (!targetCats.includes(p.category)) return false;
+    let baseList = localSearchResults;
+    if (isSearching && remoteMatchedProducts && remoteMatchedProducts.length > 0) {
+      const seen = new Set(baseList.map((p) => p.id));
+      const extras = remoteMatchedProducts.filter((p) => !seen.has(p.id));
+      if (extras.length > 0) {
+        baseList = [...baseList, ...extras];
+      }
+    }
+
+    return baseList.filter((p) => {
+      if (!isAllCategory(selectedCategory) && !matchesProductCategory(p, selectedCategory)) {
+        return false;
       }
 
       if (filterVegOnly && !p.isVeg) {
@@ -449,8 +696,10 @@ export const HomeScreen: React.FC = () => {
     });
   }, [
     products,
+    categories,
     isSearching,
     searchQuery,
+    remoteMatchedProducts,
     selectedCategory,
     filterVegOnly,
     filterFastDelivery,
@@ -551,19 +800,26 @@ export const HomeScreen: React.FC = () => {
   const isVegetablesCategory = selectedCategory === 'vegetables' && !isSearching;
   const isSnacksCategory = selectedCategory === 'snacks' && !isSearching;
   const isOtherDedicatedCategory =
-    selectedCategory !== 'all' &&
+    !isAllCategory(selectedCategory) &&
     !isVegetablesCategory &&
     !isSnacksCategory &&
     !isSearching;
 
   return (
     <ScrollView
+      ref={mainScrollRef}
       style={styles.container}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
+      onLayout={(e) => {
+        const w = Math.floor(e.nativeEvent.layout.width);
+        if (w > 0 && Math.abs(w - measuredWidth) > 2) {
+          setMeasuredWidth(w);
+        }
+      }}
     >
-      {/* Category Pills Bar (always visible at top of catalog) */}
-      <CategoryBar />
+      {/* Clean Customer Homepage — No DEV debug banner or duplicate horizontal category chips */}
 
       {/* ============================================================ */}
       {/* CASE A: DEDICATED VEGETABLES CATEGORY VIEW (Task 4)           */}
@@ -827,11 +1083,24 @@ export const HomeScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           ) : (
-            <View style={styles.gridContainer}>
-              {processedVegetables.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </View>
+            <>
+              <View style={[styles.gridContainer, { paddingHorizontal: horizontalPad }]}>
+                {processedVegetables.slice(0, visibleCatalogCount).map((product) => (
+                  <ProductCard key={product.id} product={product} customWidth={gridCardWidth} />
+                ))}
+              </View>
+              {processedVegetables.length > visibleCatalogCount && (
+                <TouchableOpacity
+                  style={styles.loadMoreBtn}
+                  onPress={() => setVisibleCatalogCount((c) => c + 24)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.loadMoreBtnText}>
+                    Load More Vegetables ({processedVegetables.length - visibleCatalogCount} remaining)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
           )}
         </View>
       ) : isSnacksCategory ? (
@@ -1243,11 +1512,24 @@ export const HomeScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           ) : (
-            <View style={styles.gridContainer}>
-              {processedSnacks.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </View>
+            <>
+              <View style={[styles.gridContainer, { paddingHorizontal: horizontalPad }]}>
+                {processedSnacks.slice(0, visibleCatalogCount).map((product) => (
+                  <ProductCard key={product.id} product={product} customWidth={gridCardWidth} />
+                ))}
+              </View>
+              {processedSnacks.length > visibleCatalogCount && (
+                <TouchableOpacity
+                  style={styles.loadMoreBtn}
+                  onPress={() => setVisibleCatalogCount((c) => c + 24)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.loadMoreBtnText}>
+                    Load More Snacks ({processedSnacks.length - visibleCatalogCount} remaining)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
           )}
         </View>
       ) : isOtherDedicatedCategory ? (
@@ -1262,32 +1544,32 @@ export const HomeScreen: React.FC = () => {
               onPress={() => setSelectedCategory('all')}
               activeOpacity={0.7}
             >
-              <Icon name="arrow-back" size={16} color={currentCatObj?.color || '#059669'} />
-              <Text style={[styles.backPillText, { color: currentCatObj?.color || '#059669' }]}>
+              <Icon name="arrow-back" size={16} color={currentCatVisual?.color || '#059669'} />
+              <Text style={[styles.backPillText, { color: currentCatVisual?.color || '#059669' }]}>
                 All Departments
               </Text>
             </TouchableOpacity>
 
             <View style={styles.totalBadge}>
-              <Icon name={currentCatObj?.icon || 'grid-outline'} size={13} color={currentCatObj?.color || '#059669'} />
-              <Text style={[styles.totalBadgeText, { color: currentCatObj?.color || '#059669' }]}>
+              <Icon name={currentCatVisual?.icon || 'grid-outline'} size={13} color={currentCatVisual?.color || '#059669'} />
+              <Text style={[styles.totalBadgeText, { color: currentCatVisual?.color || '#059669' }]}>
                 {categoryProducts.length} Items Available
               </Text>
             </View>
           </View>
 
           {/* Dedicated Category Hero Banner */}
-          <View style={[styles.vegHeroBanner, { backgroundColor: currentCatObj?.color || '#059669' }]}>
+          <View style={[styles.vegHeroBanner, { backgroundColor: currentCatVisual?.color || '#059669' }]}>
             <View style={styles.vegHeroTextCol}>
-              {currentCatObj?.badge && (
+              {currentCatVisual?.badge && (
                 <View style={styles.vegBadgeTag}>
                   <Icon name="flash" size={12} color="#FFFFFF" />
-                  <Text style={styles.vegBadgeTagText}>{currentCatObj.badge.toUpperCase()} • 10-MIN EXPRESS</Text>
+                  <Text style={styles.vegBadgeTagText}>{currentCatVisual.badge.toUpperCase()} • 10-MIN EXPRESS</Text>
                 </View>
               )}
               <Text style={styles.vegHeroTitle}>{currentCatObj?.name}</Text>
               <Text style={styles.vegHeroSub}>
-                {currentCatObj?.description || 'Guaranteed freshness delivered straight to your door in 10 minutes.'}
+                {currentCatVisual?.description || 'Guaranteed freshness delivered straight to your door in 10 minutes.'}
               </Text>
             </View>
           </View>
@@ -1325,8 +1607,8 @@ export const HomeScreen: React.FC = () => {
                     selectedSubcategory === 'All' && [
                       styles.subcatPillActive,
                       {
-                        backgroundColor: currentCatObj?.color || '#059669',
-                        borderColor: currentCatObj?.color || '#059669',
+                        backgroundColor: currentCatVisual?.color || '#059669',
+                        borderColor: currentCatVisual?.color || '#059669',
                       },
                     ],
                   ]}
@@ -1345,10 +1627,8 @@ export const HomeScreen: React.FC = () => {
 
                 {currentSubcategories.map((subcat) => {
                   const isSelected = selectedSubcategory.toLowerCase() === subcat.toLowerCase();
-                  const count = products.filter(
-                    (p) =>
-                      p.category === selectedCategory &&
-                      p.subcategory.toLowerCase() === subcat.toLowerCase()
+                  const count = categoryBaseProducts.filter((p) =>
+                    matchesProductSubcategory(p, subcat)
                   ).length;
 
                   return (
@@ -1359,8 +1639,8 @@ export const HomeScreen: React.FC = () => {
                         isSelected && [
                           styles.subcatPillActive,
                           {
-                            backgroundColor: currentCatObj?.color || '#059669',
-                            borderColor: currentCatObj?.color || '#059669',
+                            backgroundColor: currentCatVisual?.color || '#059669',
+                            borderColor: currentCatVisual?.color || '#059669',
                           },
                         ],
                       ]}
@@ -1472,66 +1752,149 @@ export const HomeScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           ) : (
-            <View style={styles.gridContainer}>
-              {categoryProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </View>
+            <>
+              <View style={[styles.gridContainer, { paddingHorizontal: horizontalPad }]}>
+                {categoryProducts.slice(0, visibleCatalogCount).map((product) => (
+                  <ProductCard key={product.id} product={product} customWidth={gridCardWidth} />
+                ))}
+              </View>
+              {categoryProducts.length > visibleCatalogCount && (
+                <TouchableOpacity
+                  style={styles.loadMoreBtn}
+                  onPress={() => setVisibleCatalogCount((c) => c + 24)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.loadMoreBtnText}>
+                    Load More ({categoryProducts.length - visibleCatalogCount} remaining)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
           )}
         </View>
       ) : (
         /* ============================================================ */
-        /* CASE D: STANDARD SHOP HOMEPAGE & PROMOTIONS                  */
+        /* CASE D: PREMIUM REDESIGNED HOMEPAGE & LIVE CATALOG           */
         /* ============================================================ */
         <View>
-          {/* Promotional Banners Section (hidden while searching) */}
-          {!isSearching && <BannerCarousel />}
+          {/* 1. Interactive Quick-Filter Pill Strip */}
+          {!isSearching && !showAllBestSellers && selectedCategory === 'all' && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.quickFilterScroll,
+                { paddingHorizontal: horizontalPad },
+              ]}
+            >
+              {(
+                [
+                  { id: 'all', label: 'All', icon: 'grid-outline' },
+                  { id: 'express', label: '10-Min Express', icon: 'flash' },
+                  { id: 'deals', label: 'Best Deals', icon: 'ticket-outline' },
+                  { id: 'under50', label: 'Under ₹50', icon: 'sparkles' },
+                  { id: 'topRated', label: 'Top Rated', icon: 'star' },
+                ] as { id: HomeQuickFilter; label: string; icon: any }[]
+              ).map((chip) => {
+                const active = homeQuickFilter === chip.id;
+                return (
+                  <TouchableOpacity
+                    key={chip.id}
+                    style={[styles.quickFilterPill, active && styles.quickFilterPillActive]}
+                    onPress={() => {
+                      setHomeQuickFilter(chip.id);
+                      setHomeGridLimit(12);
+                      if (chip.id !== 'all' && essentialsSectionYRef.current > 0) {
+                        mainScrollRef.current?.scrollTo({
+                          y: Math.max(0, essentialsSectionYRef.current - 12),
+                          animated: true,
+                        });
+                      }
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Icon
+                      name={chip.icon}
+                      size={13}
+                      color={active ? '#FFFFFF' : '#059669'}
+                    />
+                    <Text
+                      style={[
+                        styles.quickFilterText,
+                        active && styles.quickFilterTextActive,
+                      ]}
+                    >
+                      {chip.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
 
-          {/* 16-Category Visual Showcase Grid (Prompt Requirement 2) */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.showcaseCategoriesSection}>
-              <View style={styles.sectionHeaderRow}>
+              <TouchableOpacity
+                style={styles.quickFilterBudgetPill}
+                onPress={() => setActiveTab('budget')}
+                activeOpacity={0.8}
+              >
+                <Icon name="card-outline" size={13} color="#065F46" />
+                <Text style={styles.quickFilterBudgetText}>Shop by Budget</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          )}
+
+          {/* 2. Curated Multi-Slide Promotional Hero Carousel */}
+          {!isSearching && !showAllBestSellers && selectedCategory === 'all' && (
+            <BannerCarousel containerWidth={availableInnerWidth} />
+          )}
+
+          {/* 3. Shop by Category: Responsive Full-Width Grid (Zero Right-Side Gap) */}
+          {!isSearching && !showAllBestSellers && selectedCategory === 'all' && (
+            <View style={[styles.showcaseCategoriesSection, { paddingHorizontal: horizontalPad }]}>
+              <View style={[styles.sectionHeaderRow, { paddingHorizontal: 0 }]}>
                 <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="grid-outline" size={16} color="#059669" />
-                    <Text style={styles.sectionHeading}>Shop By Category</Text>
-                    <View style={styles.countBadgePill}>
-                      <Text style={styles.countBadgePillText}>{displayCategories.length} Departments</Text>
-                    </View>
-                  </View>
+                  <Text style={styles.sectionHeading}>Shop by Category</Text>
                   <Text style={styles.sectionSubheading}>
-                    Explore our complete grocery, essentials, electronics & lifestyle marketplace
+                    Farm produce, dairy, pantry & more in minutes
                   </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.viewAllBtn}
                   onPress={() => setActiveTab('categories')}
-                  activeOpacity={0.7}
+                  activeOpacity={0.75}
                 >
-                  <Text style={styles.viewAllText}>View All ({displayCategories.length})</Text>
-                  <Icon name="chevron-forward" size={12} color="#059669" />
+                  <Text style={styles.viewAllText}>View All</Text>
+                  <Icon name="chevron-forward" size={13} color="#059669" />
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.homeCategoryGrid}>
-                {displayCategories.map((cat) => (
+              <View style={[styles.homeCategoryGrid, { gap: categoryGrid.gap }]}>
+                {homepageCategories.map((cat, idx) => (
                   <TouchableOpacity
                     key={cat.id}
-                    style={styles.homeCategoryCard}
+                    style={[styles.homeCategoryCard, { width: categoryGrid.tileWidth }]}
                     onPress={() => setSelectedCategory(cat.id)}
-                    activeOpacity={0.8}
+                    activeOpacity={0.82}
                   >
-                    <View style={[styles.homeCatImgWrapper, { borderColor: cat.color || '#10B981' }]}>
+                    <View
+                      style={[
+                        styles.homeCatImgWrapper,
+                        {
+                          backgroundColor:
+                            CATEGORY_TILE_TINTS[idx % CATEGORY_TILE_TINTS.length],
+                        },
+                      ]}
+                    >
                       {cat.image ? (
-                        <Image source={{ uri: cat.image }} style={styles.homeCatImg} />
+                        <Image
+                          source={resolveProductImageSource(
+                            cat.image.includes('1621996346565')
+                              ? 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=600&auto=format&fit=crop&q=80'
+                              : cat.image
+                          )}
+                          style={styles.homeCatImg}
+                        />
                       ) : (
-                        <View style={[styles.homeCatIconPlaceholder, { backgroundColor: cat.color || '#10B981' }]}>
-                          <Icon name={cat.icon || 'grid-outline'} size={24} color="#FFFFFF" />
-                        </View>
-                      )}
-                      {cat.badge && (
-                        <View style={[styles.homeCatBadge, { backgroundColor: cat.color || '#059669' }]}>
-                          <Text style={styles.homeCatBadgeText}>{cat.badge}</Text>
+                        <View style={styles.homeCatIconPlaceholder}>
+                          <Icon name={cat.icon || 'grid-outline'} size={24} color="#059669" />
                         </View>
                       )}
                     </View>
@@ -1544,743 +1907,345 @@ export const HomeScreen: React.FC = () => {
             </View>
           )}
 
-          {/* Recently Viewed Carousel */}
-          {!isSearching && selectedCategory === 'all' && recentlyViewed && recentlyViewed.length > 0 && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="time-outline" size={16} color="#059669" />
-                    <Text style={styles.sectionHeading}>Recently Viewed</Text>
-                    <View style={[styles.countBadgePill, { backgroundColor: '#ECFDF5' }]}>
-                      <Text style={[styles.countBadgePillText, { color: '#059669' }]}>HISTORY</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Pick up right where you left off
-                  </Text>
-                </View>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {recentlyViewed.map((product) => (
-                  <ProductCard
-                    key={`rv-${product.id}`}
-                    product={product}
-                    customWidth={175}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Trending Deals & Offers Carousel */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="flame" size={16} color="#EF4444" />
-                    <Text style={styles.sectionHeading}>Trending Deals & Offers</Text>
-                    <View style={[styles.countBadgePill, { backgroundColor: '#FEE2E2' }]}>
-                      <Text style={[styles.countBadgePillText, { color: '#DC2626' }]}>HOT PICKS</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Top savings with up to 25% instant discount
-                  </Text>
-                </View>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {trendingProducts.map((product) => (
-                  <ProductCard
-                    key={`trending-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Quick Filter Bar */}
-          <View style={styles.filterBar}>
-            <TouchableOpacity
-              style={[
-                styles.filterChip,
-                filterFastDelivery && styles.filterChipActive,
-              ]}
-              onPress={() => setFilterFastDelivery(!filterFastDelivery)}
-              activeOpacity={0.75}
-            >
-              <Icon
-                name="flash"
-                size={13}
-                color={filterFastDelivery ? '#FFFFFF' : '#059669'}
-              />
-              <Text
-                style={[
-                  styles.filterChipText,
-                  filterFastDelivery && styles.filterChipTextActive,
-                ]}
-              >
-                Under 10 Mins
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.filterChip,
-                filterVegOnly && styles.filterChipActive,
-              ]}
-              onPress={() => setFilterVegOnly(!filterVegOnly)}
-              activeOpacity={0.75}
-            >
-              <Icon
-                name="leaf"
-                size={13}
-                color={filterVegOnly ? '#FFFFFF' : '#10B981'}
-              />
-              <Text
-                style={[
-                  styles.filterChipText,
-                  filterVegOnly && styles.filterChipTextActive,
-                ]}
-              >
-                Vegetarian
-              </Text>
-            </TouchableOpacity>
-
-            {(selectedCategory !== 'all' ||
-              filterVegOnly ||
-              filterFastDelivery) && (
-                <TouchableOpacity
-                  style={styles.clearFilterChip}
-                  onPress={() => {
-                    setSelectedCategory('all');
-                    setFilterVegOnly(false);
-                    setFilterFastDelivery(false);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.clearFilterText}>Reset Filters</Text>
-                  <Icon name="close-circle" size={13} color="#6B7280" />
-                </TouchableOpacity>
-              )}
-          </View>
-
-          {/* Section 1: Recommended Products Horizontal Section */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="star" size={15} color="#F59E0B" />
-                    <Text style={styles.sectionHeading}>Recommended For You</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Top-rated customer favorites delivered in 10 mins
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setActiveTab('categories')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.viewAllText}>View All</Text>
-                  <Icon name="chevron-forward" size={12} color="#059669" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {recommendedProducts.map((product) => (
-                  <ProductCard
-                    key={`rec-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section 2: Popular Farm Fruits Section */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="nutrition-outline" size={15} color="#10B981" />
-                    <Text style={styles.sectionHeading}>Popular Farm Fruits</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Juicy, seasonal and farm-picked fruits
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('fruits')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.viewAllText}>View All Fruits</Text>
-                  <Icon name="chevron-forward" size={12} color="#059669" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {popularFarmFruits.map((product) => (
-                  <ProductCard
-                    key={`fruit-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section 3: Fresh Vegetables Section (Task 3!) */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="leaf" size={15} color="#059669" />
-                    <Text style={styles.sectionHeading}>Fresh Vegetables</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    100% Crisp & cleaned • 60+ farm varieties in stock
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('vegetables')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.viewAllText}>View All Vegetables</Text>
-                  <Icon name="chevron-forward" size={12} color="#059669" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {popularVegetables.map((product) => (
-                  <ProductCard
-                    key={`veg-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section 4: Dairy, Milk & Farm Eggs Horizontal Section */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="water-outline" size={15} color="#3B82F6" />
-                    <Text style={styles.sectionHeading}>Dairy, Milk & Farm Eggs</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Fresh milk, dahi, paneer, butter, ghee & chilled milkshakes • 10-Min Delivery
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('dairy')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#2563EB' }]}>View All Dairy</Text>
-                  <Icon name="chevron-forward" size={12} color="#2563EB" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {products
-                  .filter((p) => p.category === 'dairy')
-                  .slice(0, 10)
-                  .map((product) => (
-                    <ProductCard
-                      key={`dairy-row-${product.id}`}
-                      product={product}
-                      customWidth={165}
-                    />
-                  ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section 5: Rice, Grains & Healthy Flours Horizontal Section */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="leaf-outline" size={15} color="#F59E0B" />
-                    <Text style={styles.sectionHeading}>Rice, Grains & Healthy Flours</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Rice flour, millet flours, oats, quinoa, muesli & organic staples • 10-Min Delivery
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('rice-grains')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#D97706' }]}>View All Grains</Text>
-                  <Icon name="chevron-forward" size={12} color="#D97706" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {products
-                  .filter((p) => p.category === 'rice-grains')
-                  .slice(0, 10)
-                  .map((product) => (
-                    <ProductCard
-                      key={`rg-row-${product.id}`}
-                      product={product}
-                      customWidth={165}
-                    />
-                  ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section 6: Chilled Beverages, Juices & Refreshments Horizontal Section */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="wine-outline" size={15} color="#8B5CF6" />
-                    <Text style={styles.sectionHeading}>Chilled Beverages & Refreshments</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Cold-pressed juices, soft drinks, tender coconut, energy drinks & plant milk • 10-Min Delivery
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('beverages')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#8B5CF6' }]}>View All Drinks</Text>
-                  <Icon name="chevron-forward" size={12} color="#8B5CF6" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {products
-                  .filter((p) => p.category === 'beverages')
-                  .slice(0, 10)
-                  .map((product) => (
-                    <ProductCard
-                      key={`bev-row-${product.id}`}
-                      product={product}
-                      customWidth={165}
-                    />
-                  ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* ============================================================ */}
-          {/* HOMEPAGE SNACKS & MUNCHIES PROMOTIONAL SECTIONS (PROMPT 8)    */}
-          {/* ============================================================ */}
-
-          {/* 1. Snacks & Munchies Subcategory Explore Bar */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="fast-food-outline" size={16} color="#DB2777" />
-                    <Text style={styles.sectionHeading}>Snacks & Munchies</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    10 subcategories: Chips, chocolates, namkeen, biscuits & healthy snacks • 10-Min Delivery
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('snacks')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#DB2777' }]}>Explore All</Text>
-                  <Icon name="chevron-forward" size={12} color="#DB2777" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {SNACK_SUBCATEGORIES.filter((sub) => sub !== 'All Snacks').map((subcat) => {
-                  const count = getSnackSubcategoryCount(subcat);
-                  const iconName = getSnackSubcategoryIcon(subcat);
-                  return (
-                    <TouchableOpacity
-                      key={`home-sub-${subcat}`}
-                      style={styles.snackSubcatCard}
-                      onPress={() => {
-                        setSelectedSnackSubcategory(subcat);
-                        setSelectedCategory('snacks');
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={styles.snackSubcatIconCircle}>
-                        <Icon name={iconName} size={20} color="#DB2777" />
+          {/* 4. Best Sellers: Smooth Horizontal Carousel */}
+          {!isSearching &&
+            !showAllBestSellers &&
+            selectedCategory === 'all' &&
+            bestSellersProducts.length > 0 && (
+              <View style={styles.horizontalSection}>
+                <View style={[styles.sectionHeaderRow, { paddingHorizontal: horizontalPad }]}>
+                  <View style={styles.sectionTitleCol}>
+                    <View style={styles.titleBadgeRow}>
+                      <Text style={styles.sectionHeading}>Best Sellers</Text>
+                      <View style={styles.popularPill}>
+                        <Text style={styles.popularPillText}>TOP PICKS</Text>
                       </View>
-                      <Text style={styles.snackSubcatCardTitle} numberOfLines={2}>
-                        {subcat}
-                      </Text>
-                      <Text style={styles.snackSubcatCardCount}>{count} Items</Text>
+                    </View>
+                    <Text style={styles.sectionSubheading}>
+                      Customer favourites delivered superfast
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.viewAllBtn}
+                    onPress={() => setShowAllBestSellers(true)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.viewAllText}>See All</Text>
+                    <Icon name="chevron-forward" size={13} color="#059669" />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={[
+                    styles.horizontalListContent,
+                    { paddingHorizontal: horizontalPad },
+                  ]}
+                >
+                  {bestSellersProducts.slice(0, 10).map((product) => (
+                    <ProductCard
+                      key={`bs-${product.id}`}
+                      product={product}
+                      customWidth={railCardWidth}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
+          {/* 5. Dual Compact Quick-Value Cards (2 columns on wide, stacked on mobile) */}
+          {!isSearching && !showAllBestSellers && selectedCategory === 'all' && (
+            <View
+              style={[
+                styles.dualFeatureWrap,
+                { paddingHorizontal: horizontalPad },
+                effectiveWidth >= 600 && styles.dualFeatureRow,
+              ]}
+            >
+              <TouchableOpacity
+                style={[styles.budgetEntryStrip, effectiveWidth >= 600 && { flex: 1 }]}
+                onPress={() => setActiveTab('budget')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.budgetEntryIcon}>
+                  <Icon name="card-outline" size={18} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.budgetEntryTitle}>Shop by Budget</Text>
+                  <Text style={styles.budgetEntrySub} numberOfLines={1}>
+                    Plan ₹100–₹5,000 • Smart savings
+                  </Text>
+                </View>
+                <View style={styles.budgetEntryCta}>
+                  <Text style={styles.budgetEntryCtaText}>Try</Text>
+                  <Icon name="chevron-forward" size={13} color="#059669" />
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.freshnessStrip, effectiveWidth >= 600 && { flex: 1 }]}
+                onPress={() => setSelectedCategory('fruits-vegetables')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.freshnessIconCircle}>
+                  <Icon name="shield-checkmark" size={19} color="#059669" />
+                </View>
+                <View style={styles.freshnessTextCol}>
+                  <Text style={styles.freshnessTitle}>100% Fresh Guarantee</Text>
+                  <Text style={styles.freshnessSub} numberOfLines={1}>
+                    Live inventory • Quality inspected produce
+                  </Text>
+                </View>
+                <Icon name="chevron-forward" size={16} color="#059669" />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* 6. Hot Deals & Super Savers Rail */}
+          {!isSearching &&
+            !showAllBestSellers &&
+            selectedCategory === 'all' &&
+            hotDealsProducts.length > 0 && (
+              <View style={styles.horizontalSection}>
+                <View style={[styles.sectionHeaderRow, { paddingHorizontal: horizontalPad }]}>
+                  <View style={styles.sectionTitleCol}>
+                    <View style={styles.titleBadgeRow}>
+                      <Text style={styles.sectionHeading}>Hot Deals &amp; Savers</Text>
+                      <View style={styles.dealsTagPill}>
+                        <Text style={styles.dealsTagPillText}>SAVE MORE</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.sectionSubheading}>
+                      Top price drops across daily essentials
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.viewAllBtn}
+                    onPress={() => {
+                      setHomeQuickFilter('deals');
+                      setHomeGridLimit(16);
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.viewAllText}>See Deals</Text>
+                    <Icon name="chevron-forward" size={13} color="#059669" />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={[
+                    styles.horizontalListContent,
+                    { paddingHorizontal: horizontalPad },
+                  ]}
+                >
+                  {hotDealsProducts.map((product) => (
+                    <ProductCard
+                      key={`deal-${product.id}`}
+                      product={product}
+                      customWidth={railCardWidth}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
+          {/* 7. Responsive Everyday Essentials & Department Product Grid */}
+          {!isSearching &&
+            !showAllBestSellers &&
+            selectedCategory === 'all' && (
+              <View
+                style={styles.essentialsSection}
+                onLayout={(e) => {
+                  essentialsSectionYRef.current = e.nativeEvent.layout.y;
+                }}
+              >
+                <View style={[styles.sectionHeaderRow, { paddingHorizontal: horizontalPad }]}>
+                  <View style={styles.sectionTitleCol}>
+                    <Text style={styles.sectionHeading}>
+                      {homeDepartment !== 'all'
+                        ? MASTER_DEPARTMENTS.find((d) => d.id === homeDepartment)?.name || 'Department Catalog'
+                        : homeQuickFilter === 'express'
+                        ? '10-Min Express Essentials'
+                        : homeQuickFilter === 'deals'
+                          ? 'Best Deal Picks'
+                          : homeQuickFilter === 'under50'
+                            ? 'Everyday Steals Under ₹50'
+                            : homeQuickFilter === 'topRated'
+                              ? 'Top Rated Groceries'
+                              : 'Everyday Essentials'}
+                    </Text>
+                    <Text style={styles.sectionSubheading}>
+                      {everydayEssentials.length} {homeDepartment === 'all' ? 'catalog' : 'department'} items ready to add
+                    </Text>
+                  </View>
+                  {(homeQuickFilter !== 'all' || homeDepartment !== 'all') && (
+                    <TouchableOpacity
+                      style={styles.clearSearchBtn}
+                      onPress={() => {
+                        setHomeQuickFilter('all');
+                        setHomeDepartment('all');
+                        setHomeGridLimit(12);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.clearSearchText}>Show All</Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 2. Bestselling Chips */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="disc-outline" size={15} color="#E11D48" />
-                    <Text style={styles.sectionHeading}>Bestselling Chips & Crisps</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Lay's, Uncle Chipps, Bingo, Pringles, Too Yumm! & Banana Chips
-                  </Text>
+                  )}
                 </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSelectedSnackSubcategory('Chips & Crisps');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
+
+                {/* Authoritative Homepage Department Filter Strip (All vs Grocery vs Electronics...) */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={[
+                    styles.homeDeptScroll,
+                    { paddingHorizontal: horizontalPad },
+                  ]}
                 >
-                  <Text style={[styles.viewAllText, { color: '#E11D48' }]}>View All Chips</Text>
-                  <Icon name="chevron-forward" size={12} color="#E11D48" />
-                </TouchableOpacity>
-              </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.homeDeptPill,
+                      homeDepartment === 'all' && styles.homeDeptPillActive,
+                    ]}
+                    onPress={() => {
+                      setHomeDepartment('all');
+                      setHomeGridLimit(12);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.homeDeptPillText,
+                        homeDepartment === 'all' && styles.homeDeptPillTextActive,
+                      ]}
+                    >
+                      All
+                    </Text>
+                  </TouchableOpacity>
+                  {MASTER_DEPARTMENTS.map((dept) => {
+                    const active = homeDepartment === dept.id;
+                    return (
+                      <TouchableOpacity
+                        key={dept.id}
+                        style={[
+                          styles.homeDeptPill,
+                          active && { backgroundColor: dept.color, borderColor: dept.color },
+                        ]}
+                        onPress={() => {
+                          setHomeDepartment(dept.id);
+                          setHomeGridLimit(12);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.homeDeptPillText,
+                            active && styles.homeDeptPillTextActive,
+                          ]}
+                        >
+                          {dept.shortName}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {bestsellingChips.map((product) => (
-                  <ProductCard
-                    key={`chips-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 3. Chocolate Lovers */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="heart" size={15} color="#9333EA" />
-                    <Text style={styles.sectionHeading}>Chocolate Lovers Paradise</Text>
+                {everydayEssentials.length === 0 ? (
+                  <View style={[styles.emptyResults, { marginHorizontal: horizontalPad }]}>
+                    <Icon name="grid-outline" size={28} color="#9CA3AF" />
+                    <Text style={styles.emptyTitle}>No products match this filter</Text>
+                    <Text style={styles.emptySub}>
+                      Try switching to another department or clearing the active quick filter.
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.resetSearchButton}
+                      onPress={() => {
+                        setHomeQuickFilter('all');
+                        setHomeDepartment('all');
+                        setHomeGridLimit(12);
+                      }}
+                    >
+                      <Text style={styles.resetSearchButtonText}>Reset Department Filter</Text>
+                    </TouchableOpacity>
                   </View>
-                  <Text style={styles.sectionSubheading}>
-                    Cadbury Silk, KitKat, 5 Star, Ferrero Rocher, Amul & Bournville
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSelectedSnackSubcategory('Chocolates');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#9333EA' }]}>View All Chocolates</Text>
-                  <Icon name="chevron-forward" size={12} color="#9333EA" />
-                </TouchableOpacity>
+                ) : (
+                  <>
+                    <View style={[styles.gridContainer, { paddingHorizontal: horizontalPad }]}>
+                      {everydayEssentials.slice(0, homeGridLimit).map((product) => (
+                        <ProductCard
+                          key={`ess-${product.id}`}
+                          product={product}
+                          customWidth={gridCardWidth}
+                        />
+                      ))}
+                    </View>
+
+                    {everydayEssentials.length > homeGridLimit && (
+                      <TouchableOpacity
+                        style={[styles.loadMoreBtn, { marginHorizontal: horizontalPad }]}
+                        onPress={() => setHomeGridLimit((c) => c + 12)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.loadMoreBtnText}>
+                          Explore More ({everydayEssentials.length - homeGridLimit} items remaining)
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </>
+                )}
               </View>
+            )}
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {chocolateLovers.map((product) => (
-                  <ProductCard
-                    key={`choco-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 4. Snacks Under ₹50 */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="pricetag" size={15} color="#059669" />
-                    <Text style={styles.sectionHeading}>Snacks Under ₹50</Text>
+          {/* 8. Recently Viewed Rail (when customer has browsing history) */}
+          {!isSearching &&
+            !showAllBestSellers &&
+            selectedCategory === 'all' &&
+            recentlyViewed.length > 0 && (
+              <View style={styles.horizontalSection}>
+                <View style={[styles.sectionHeaderRow, { paddingHorizontal: horizontalPad }]}>
+                  <View style={styles.sectionTitleCol}>
+                    <Text style={styles.sectionHeading}>Pick Up Where You Left Off</Text>
                   </View>
-                  <Text style={styles.sectionSubheading}>
-                    Budget-friendly cravings: Parle-G, Maggi, Kurkure, Perk, Crax & Pulse
-                  </Text>
                 </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSnackPriceFilter('Under ₹10');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={[
+                    styles.horizontalListContent,
+                    { paddingHorizontal: horizontalPad },
+                  ]}
                 >
-                  <Text style={[styles.viewAllText, { color: '#059669' }]}>View Budget Snacks</Text>
-                  <Icon name="chevron-forward" size={12} color="#059669" />
-                </TouchableOpacity>
+                  {recentlyViewed.slice(0, 8).map((product) => (
+                    <ProductCard
+                      key={`rv-${product.id}`}
+                      product={product}
+                      customWidth={railCardWidth}
+                    />
+                  ))}
+                </ScrollView>
               </View>
+            )}
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {snacksUnder50.slice(0, 10).map((product) => (
-                  <ProductCard
-                    key={`under50-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 5. Popular Indian Namkeen */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="flame" size={15} color="#D97706" />
-                    <Text style={styles.sectionHeading}>Popular Indian Namkeen</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Haldiram's Aloo Bhujia, Khatta Meetha, Ratlami Sev, Moong Dal & Murukku
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSelectedSnackSubcategory('Namkeen & Indian Snacks');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#D97706' }]}>View All Namkeen</Text>
-                  <Icon name="chevron-forward" size={12} color="#D97706" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {popularNamkeen.map((product) => (
-                  <ProductCard
-                    key={`namkeen-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 6. Healthy Snacking */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="leaf" size={15} color="#10B981" />
-                    <Text style={styles.sectionHeading}>Healthy Snacking</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Farmley Makhana, Protein Bars, Yoga Bar, Super Seeds & Roasted Almonds
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSelectedSnackSubcategory('Healthy Snacks');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#10B981' }]}>View Healthy Snacks</Text>
-                  <Icon name="chevron-forward" size={12} color="#10B981" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {healthySnacks.map((product) => (
-                  <ProductCard
-                    key={`healthy-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 7. New Arrivals */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="sparkles" size={15} color="#8B5CF6" />
-                    <Text style={styles.sectionHeading}>New Arrivals in Munchies</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Freshly stocked crunchy treats & newly released snacks
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => {
-                    setSnackSortBy('New Arrivals');
-                    setSelectedCategory('snacks');
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#8B5CF6' }]}>View New Arrivals</Text>
-                  <Icon name="chevron-forward" size={12} color="#8B5CF6" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {newSnackArrivals.map((product) => (
-                  <ProductCard
-                    key={`new-snack-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 8. Special Snack Combos */}
-          {!isSearching && selectedCategory === 'all' && (
-            <View style={styles.horizontalSection}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleCol}>
-                  <View style={styles.titleBadgeRow}>
-                    <Icon name="gift-outline" size={15} color="#F59E0B" />
-                    <Text style={styles.sectionHeading}>Special Snack Combos</Text>
-                  </View>
-                  <Text style={styles.sectionSubheading}>
-                    Movie Night & Chai-Time curated combos with bundled savings
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.viewAllBtn}
-                  onPress={() => setSelectedCategory('snacks')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: '#F59E0B' }]}>View All Combos</Text>
-                  <Icon name="chevron-forward" size={12} color="#F59E0B" />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalListContent}
-              >
-                {specialSnackCombos.map((product) => (
-                  <ProductCard
-                    key={`combo-row-${product.id}`}
-                    product={product}
-                    customWidth={165}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Section Header: Popular Products / Filtered Catalog */}
-          <View style={styles.sectionHeaderRow}>
+          {/* Filtered Catalog / Search Results / Full Best Sellers View */}
+          {(isSearching || selectedCategory !== 'all' || showAllBestSellers) && (
+          <>
+          <View style={[styles.sectionHeaderRow, { paddingHorizontal: horizontalPad }]}>
             <View style={styles.sectionTitleCol}>
               <Text style={styles.sectionHeading}>
                 {isSearching
-                  ? `Results for "${searchQuery}"`
+                  ? `Results for "${searchQuery.trim()}"`
+                  : showAllBestSellers
+                  ? 'Best Sellers'
                   : getCategoryTitle()}
               </Text>
               <Text style={styles.sectionSubheading}>
-                {filteredProducts.length} items available in stock
+                {showAllBestSellers
+                  ? `${products.length} popular products`
+                  : `${filteredProducts.length} matching (${filteredProducts.filter((p) => p.inStock !== false && (p.stockCount ?? 0) > 0).length} in stock)`}
               </Text>
             </View>
 
@@ -2294,45 +2259,129 @@ export const HomeScreen: React.FC = () => {
               </TouchableOpacity>
             )}
 
-            {selectedCategory !== 'all' && !isSearching && (
+            {(selectedCategory !== 'all' || showAllBestSellers) && !isSearching && (
               <TouchableOpacity
                 style={styles.clearSearchBtn}
-                onPress={() => setSelectedCategory('all')}
+                onPress={() => {
+                  setSelectedCategory('all');
+                  setShowAllBestSellers(false);
+                }}
                 activeOpacity={0.7}
               >
-                <Text style={styles.clearSearchText}>Back to All</Text>
+                <Text style={styles.clearSearchText}>Back to Home</Text>
               </TouchableOpacity>
             )}
           </View>
 
+          {/* Active Category Filter Indicator When Searching Within a Category */}
+          {isSearching && !isAllCategory(selectedCategory) && (
+            <View style={[styles.searchScopeBanner, { marginHorizontal: horizontalPad }]}>
+              <Icon name="grid-outline" size={14} color="#065F46" />
+              <Text style={styles.searchScopeText} numberOfLines={1}>
+                Searching in: {currentCatObj.name}
+              </Text>
+              <TouchableOpacity
+                style={styles.searchScopeBtn}
+                onPress={() => setSelectedCategory('all')}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.searchScopeBtnText}>Search All Products</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Inline Search Loading or Network Retry Banner (only shown when local catalog has 0 matches) */}
+          {isSearching && searchLoading && filteredProducts.length === 0 && (
+            <View style={[styles.searchStatusRow, { marginHorizontal: horizontalPad }]}>
+              <ActivityIndicator size="small" color="#059669" />
+              <Text style={styles.searchStatusText}>Searching live catalog...</Text>
+            </View>
+          )}
+          {isSearching && searchError && filteredProducts.length === 0 && (
+            <View style={[styles.searchErrorBanner, { marginHorizontal: horizontalPad }]}>
+              <Text style={styles.searchErrorText} numberOfLines={2}>
+                Live server search unavailable — showing offline catalog matches.
+              </Text>
+              <TouchableOpacity
+                style={styles.searchRetryBtn}
+                onPress={() => setSearchRetryTick((t) => t + 1)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.searchRetryBtnText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Product Grid or No-Results Empty State */}
-          {filteredProducts.length === 0 ? (
+          {(showAllBestSellers ? products : filteredProducts).length === 0 ? (
             <View style={styles.emptyResults}>
               <View style={styles.emptyIconCircle}>
                 <Icon name="search-outline" size={32} color="#9CA3AF" />
               </View>
               <Text style={styles.emptyTitle}>No matching products found</Text>
               <Text style={styles.emptySub}>
-                We couldn't find anything matching your search. Try searching for milk, tomatoes, bread, or basmati rice.
+                We couldn&apos;t find anything matching your search. Try English, తెలుగు (e.g. పాలు, బియ్యం), or हिन्दी (e.g. दूध, चावल).
               </Text>
               {isSearching && (
-                <TouchableOpacity
-                  style={styles.resetSearchButton}
-                  onPress={() => setSearchQuery('')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.resetSearchButtonText}>
-                    Clear Search & View All
-                  </Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                  <TouchableOpacity
+                    style={[styles.resetSearchButton, { marginTop: 0 }]}
+                    onPress={() => {
+                      setSearchQuery('');
+                      setSelectedCategory('all');
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.resetSearchButtonText}>
+                      Clear Search &amp; View All
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.resetSearchButton,
+                      { marginTop: 0, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#059669' },
+                    ]}
+                    onPress={() => {
+                      setPendingProductRequestQuery(searchQuery.trim());
+                      setSupportInitialTab('product_request');
+                      setActiveTab('support-assistant');
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.resetSearchButtonText, { color: '#065F46' }]}>
+                      Request Product
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
           ) : (
-            <View style={styles.gridContainer}>
-              {filteredProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </View>
+            <>
+              <View style={[styles.gridContainer, { paddingHorizontal: horizontalPad }]}>
+                {(showAllBestSellers ? bestSellersProducts : filteredProducts)
+                  .slice(0, visibleCatalogCount)
+                  .map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      customWidth={gridCardWidth}
+                    />
+                  ))}
+              </View>
+              {(showAllBestSellers ? products : filteredProducts).length > visibleCatalogCount && (
+                <TouchableOpacity
+                  style={[styles.loadMoreBtn, { marginHorizontal: horizontalPad }]}
+                  onPress={() => setVisibleCatalogCount((c) => c + 24)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.loadMoreBtnText}>
+                    Show More Products ({(showAllBestSellers ? products : filteredProducts).length - visibleCatalogCount} more available)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
+          )}
+          </>
           )}
         </View>
       )}
@@ -2365,7 +2414,52 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAF9',
   },
   content: {
-    paddingBottom: 90,
+    paddingBottom: 96,
+  },
+  quickFilterScroll: {
+    paddingTop: 10,
+    paddingBottom: 8,
+    gap: 8,
+    alignItems: 'center',
+  },
+  quickFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    gap: 5,
+  },
+  quickFilterPillActive: {
+    backgroundColor: '#059669',
+    borderColor: '#059669',
+  },
+  quickFilterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  quickFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  quickFilterBudgetPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    gap: 5,
+  },
+  quickFilterBudgetText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#065F46',
   },
   filterBar: {
     flexDirection: 'row',
@@ -2413,15 +2507,15 @@ const styles = StyleSheet.create({
     color: '#4B5563',
   },
   horizontalSection: {
-    marginBottom: 8,
+    marginBottom: 2,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 10,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   sectionTitleCol: {
     flex: 1,
@@ -2948,8 +3042,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   showcaseCategoriesSection: {
-    marginVertical: 12,
-    paddingHorizontal: 12,
+    marginTop: 4,
+    marginBottom: 4,
   },
   countBadgePill: {
     backgroundColor: '#D1FAE5',
@@ -2966,21 +3060,21 @@ const styles = StyleSheet.create({
   homeCategoryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    marginTop: 10,
+    justifyContent: 'flex-start',
+    marginTop: 6,
   },
   homeCategoryCard: {
-    width: '23.5%',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 8,
   },
   homeCatImgWrapper: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
@@ -3010,11 +3104,258 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   homeCatTitle: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#1F2937',
+    color: '#0F172A',
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 5,
     lineHeight: 14,
+  },
+  popularPill: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+  },
+  popularPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#059669',
+    letterSpacing: 0.4,
+  },
+  dealsTagPill: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+  },
+  dealsTagPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#DC2626',
+    letterSpacing: 0.4,
+  },
+  dualFeatureWrap: {
+    gap: 8,
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  dualFeatureRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  essentialsSection: {
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  horizontalCategoryList: {
+    paddingVertical: 6,
+    gap: 12,
+  },
+  horizontalCategoryCard: {
+    width: 78,
+    alignItems: 'center',
+  },
+  horizontalCatImgWrapper: {
+    width: 74,
+    height: 74,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  freshnessStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  budgetEntryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  budgetEntryIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#059669',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  budgetEntryTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  budgetEntrySub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  budgetEntryCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    gap: 2,
+  },
+  budgetEntryCtaText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  freshnessIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#D1FAE5',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  freshnessTextCol: {
+    flex: 1,
+  },
+  freshnessTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  freshnessSub: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#047857',
+    marginTop: 2,
+  },
+  loadMoreBtn: {
+    marginHorizontal: 14,
+    marginTop: 12,
+    marginBottom: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#10B981',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadMoreBtnText: {
+    color: '#059669',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  homeDeptScroll: {
+    paddingBottom: 10,
+    gap: 8,
+  },
+  homeDeptPill: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 6.5,
+  },
+  homeDeptPillActive: {
+    backgroundColor: '#059669',
+    borderColor: '#059669',
+  },
+  homeDeptPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  homeDeptPillTextActive: {
+    color: '#FFFFFF',
+  },
+  searchScopeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 10,
+    gap: 8,
+  },
+  searchScopeText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#065F46',
+  },
+  searchScopeBtn: {
+    backgroundColor: '#059669',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  searchScopeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  searchStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  searchStatusText: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  searchErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+    gap: 8,
+  },
+  searchErrorText: {
+    flex: 1,
+    fontSize: 11.5,
+    color: '#92400E',
+    fontWeight: '600',
+  },
+  searchRetryBtn: {
+    backgroundColor: '#D97706',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  searchRetryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0-prototype",
+  "isPrototypeMode": true,
+  "businessApprovalRequired": true,
+  "earnRatePointsPer100Rupees": 2,
+  "firstOrderBonusPoints": 50,
+  "pointValuePaise": 25,
+  "minRedemptionPoints": 100,
+  "maxRedemptionPercentOfSubtotal": 20,
+  "allowStackingWithCoupons": false,
+  "pointExpiryDays": 180,
+  "upcomingExpiryWindowDays": 30,
+  "redemptionBenefits": [
+    {
+      "id": "ben-100",
+      "title": "₹25 Instant Cart Reward",
+      "pointsRequired": 100,
+      "estimatedDiscountPaise": 2500,
+      "minCartRupees": 150
+    },
+    {
+      "id": "ben-200",
+      "title": "₹50 Grocery Saver",
+      "pointsRequired": 200,
+      "estimatedDiscountPaise": 5000,
+      "minCartRupees": 300
+    },
+    {
+      "id": "ben-400",
+      "title": "₹100 Super Basket Reward",
+      "pointsRequired": 400,
+      "estimatedDiscountPaise": 10000,
+      "minCartRupees": 600
+    }
+  ],
+  "termsAndConditions": [
+    "Local Rewards Prototype: Earning rates, point values, and redemption rules are preview estimates pending final business approval and server-side verification.",
+    "Points are earned only on eligible completed/delivered orders. Cancelled and failed orders do not earn points.",
+    "If an order is refunded, applicable earned points are automatically reversed from the reward ledger.",
+    "Earned points expire 180 days from the date of credit unless redeemed earlier.",
+    "Minimum 100 points required per redemption, capped at 20% of the eligible cart subtotal.",
+    "Reward point redemptions cannot be stacked with promotional coupons unless explicitly enabled."
+  ]
+}

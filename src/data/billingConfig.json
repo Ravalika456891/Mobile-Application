@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "currency": "INR",
+  "currencySymbol": "₹",
+  "isSampleConfiguration": true,
+  "defaultDeliveryFeePaise": 2500,
+  "freeDeliveryThresholdPaise": 29900,
+  "handlingFeePaise": 500,
+  "handlingFeeWaiverThresholdPaise": 79900,
+  "taxRateBps": 500,
+  "taxLabel": "GST (5%)",
+  "maxQuantityPerItem": 99,
+  "disclaimer": "Client-side bill calculation is for display only. Final prices, discounts, fees, and taxes must be validated by a trusted backend before confirming real orders."
+}

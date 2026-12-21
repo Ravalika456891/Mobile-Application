@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+:root {
+  --qm-primary: #059669;
+  --qm-primary-dark: #047857;
+}

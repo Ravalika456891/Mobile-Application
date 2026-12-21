@@ -4,17 +4,18 @@ import { Icon } from './Icon';
 import { useApp } from '../context/AppContext';
 
 export const CartSummaryBar: React.FC = () => {
-  const { cartCount, cartTotal, setActiveTab } = useApp();
+  const { cartCount, cartSubtotal, setActiveTab } = useApp();
 
   if (cartCount === 0) return null;
 
   return (
-    <View style={styles.wrapper}>
+    <View style={styles.wrapper} pointerEvents="box-none">
       <TouchableOpacity
         style={styles.container}
         onPress={() => setActiveTab('cart')}
         activeOpacity={0.9}
-        accessibilityLabel={`View cart, ${cartCount} items, total ₹${cartTotal}`}
+        accessibilityRole="button"
+        accessibilityLabel={`View cart, ${cartCount} items, subtotal ₹${cartSubtotal}`}
       >
         {/* Left Side: Cart Icon & Item Count / Subtotal */}
         <View style={styles.cartLeft}>
@@ -23,9 +24,9 @@ export const CartSummaryBar: React.FC = () => {
           </View>
           <View>
             <Text style={styles.itemCountText}>
-              {cartCount} {cartCount === 1 ? 'item' : 'items'}
+              {cartCount} {cartCount === 1 ? 'item' : 'items'} • Subtotal
             </Text>
-            <Text style={styles.totalPriceText}>₹{cartTotal}</Text>
+            <Text style={styles.totalPriceText}>₹{cartSubtotal.toFixed(0)}</Text>
           </View>
         </View>
 
@@ -43,7 +44,11 @@ const styles = StyleSheet.create({
   wrapper: {
     paddingHorizontal: 12,
     paddingBottom: Platform.OS === 'ios' ? 4 : 4,
+    paddingTop: 2,
     backgroundColor: 'transparent',
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
   },
   container: {
     backgroundColor: '#059669',

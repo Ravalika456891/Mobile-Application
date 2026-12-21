@@ -1,0 +1,117 @@
+{
+  "configVersion": "1.0.0",
+  "isSampleConfiguration": true,
+  "coverageNotice": "Sample Service Areas (Development Configuration — replace with verified store PIN codes before live operations)",
+  "serviceableZones": [
+    {
+      "postalCode": "560001",
+      "areaName": "MG Road & Central Hub",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "isSupported": true,
+      "estimatedDelivery": "10–12 mins",
+      "deliveryFee": 20,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "560100",
+      "areaName": "Electronic City Phase 1",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "isSupported": true,
+      "estimatedDelivery": "10–15 mins",
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "560034",
+      "areaName": "Koramangala Hub",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "isSupported": true,
+      "estimatedDelivery": "10–12 mins",
+      "deliveryFee": 20,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "560064",
+      "areaName": "Yelahanka & North Zone",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "isSupported": true,
+      "estimatedDelivery": "15–20 mins",
+      "deliveryFee": 30,
+      "freeDeliveryThreshold": 399,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "560068",
+      "areaName": "Bommanahalli Zone",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "isSupported": true,
+      "estimatedDelivery": null,
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "500081",
+      "areaName": "HITEC City Sample Zone",
+      "city": "Hyderabad",
+      "state": "Telangana",
+      "isSupported": true,
+      "estimatedDelivery": "12–18 mins",
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "500032",
+      "areaName": "Gachibowli Sample Zone",
+      "city": "Hyderabad",
+      "state": "Telangana",
+      "isSupported": true,
+      "estimatedDelivery": null,
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "400001",
+      "areaName": "Fort Sample Zone",
+      "city": "Mumbai",
+      "state": "Maharashtra",
+      "isSupported": true,
+      "estimatedDelivery": "15 mins",
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "110001",
+      "areaName": "Connaught Place Sample Zone",
+      "city": "New Delhi",
+      "state": "Delhi",
+      "isSupported": true,
+      "estimatedDelivery": "12–15 mins",
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    },
+    {
+      "postalCode": "600001",
+      "areaName": "Parrys Sample Zone",
+      "city": "Chennai",
+      "state": "Tamil Nadu",
+      "isSupported": true,
+      "estimatedDelivery": null,
+      "deliveryFee": 25,
+      "freeDeliveryThreshold": 299,
+      "isSampleArea": true
+    }
+  ]
+}

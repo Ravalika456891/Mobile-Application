@@ -1,0 +1,369 @@
+[
+  {
+    "id": "rec-idli-sambar",
+    "name": "Idli & Sambar",
+    "image": "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=600&auto=format&fit=crop&q=80",
+    "description": "Soft steamed rice cakes served with aromatic toor dal vegetable sambar.",
+    "categories": ["Breakfast", "South Indian", "Vegetarian"],
+    "dietary": "vegetarian",
+    "prepMins": 15,
+    "cookMins": 25,
+    "baseServings": 2,
+    "difficulty": "Medium",
+    "estimatedCaloriesPerServing": 290,
+    "estimatedProteinPerServingG": 9,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Idli Batter / Rice", "keyword": "rice", "quantity": 250, "unit": "g" },
+      { "name": "Toor Dal", "keyword": "toor dal", "quantity": 100, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 150, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Turmeric & Spices", "keyword": "turmeric", "quantity": 10, "unit": "g" }
+    ],
+    "steps": [
+      "Cook toor dal with turmeric until soft.",
+      "Sauté onions, tomatoes, and sambar masala, then simmer with cooked dal.",
+      "Steam idli batter in greased moulds for 10–12 minutes and serve hot."
+    ]
+  },
+  {
+    "id": "rec-masala-dosa",
+    "name": "Masala Dosa",
+    "image": "https://images.unsplash.com/photo-1668236543090-82eba5ee5976?w=600&auto=format&fit=crop&q=80",
+    "description": "Crisp fermented crepe stuffed with spiced potato-onion masala.",
+    "categories": ["Breakfast", "South Indian", "Vegetarian"],
+    "dietary": "vegetarian",
+    "prepMins": 15,
+    "cookMins": 20,
+    "baseServings": 2,
+    "difficulty": "Medium",
+    "estimatedCaloriesPerServing": 360,
+    "estimatedProteinPerServingG": 8,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Rice / Dosa Batter", "keyword": "rice", "quantity": 250, "unit": "g" },
+      { "name": "Potatoes", "keyword": "potato", "quantity": 250, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 30, "unit": "ml" }
+    ],
+    "steps": [
+      "Boil and mash potatoes, then temper with onions, green chilli, and turmeric.",
+      "Spread dosa batter thinly on a hot tawa and drizzle oil.",
+      "Fill with potato masala, fold crisp, and serve."
+    ]
+  },
+  {
+    "id": "rec-upma",
+    "name": "Vegetable Upma",
+    "image": "https://images.unsplash.com/photo-1630383249896-424e482df921?w=600&auto=format&fit=crop&q=80",
+    "description": "Quick warm semolina breakfast tossed with carrots, onions, and curry leaves.",
+    "categories": ["Breakfast", "South Indian", "Vegetarian", "Quick Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 10,
+    "cookMins": 12,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 260,
+    "estimatedProteinPerServingG": 7,
+    "allergens": ["Gluten"],
+    "ingredients": [
+      { "name": "Rava / Semolina", "keyword": "atta", "quantity": 150, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 80, "unit": "g" },
+      { "name": "Carrots", "keyword": "carrot", "quantity": 80, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 20, "unit": "ml" }
+    ],
+    "steps": [
+      "Dry roast rava for 2 minutes and set aside.",
+      "Sauté onions and carrots in oil, add 2.5x water and bring to a boil.",
+      "Stir in roasted rava slowly, cover and cook 3 minutes."
+    ]
+  },
+  {
+    "id": "rec-poha",
+    "name": "Kanda Poha",
+    "image": "https://images.unsplash.com/photo-1606491956689-2ea866880c84?w=600&auto=format&fit=crop&q=80",
+    "description": "Light flattened rice breakfast with onions, peanuts, turmeric, and lemon.",
+    "categories": ["Breakfast", "North Indian", "Vegetarian", "Quick Meals"],
+    "dietary": "vegan",
+    "prepMins": 8,
+    "cookMins": 10,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 240,
+    "estimatedProteinPerServingG": 6,
+    "allergens": ["Peanuts"],
+    "ingredients": [
+      { "name": "Poha", "keyword": "poha", "quantity": 150, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Turmeric", "keyword": "turmeric", "quantity": 5, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 15, "unit": "ml" }
+    ],
+    "steps": [
+      "Rinse poha gently and drain well.",
+      "Sauté onions, peanuts, and turmeric in oil.",
+      "Fold in poha, salt, and fresh lemon juice."
+    ]
+  },
+  {
+    "id": "rec-paneer-butter-masala",
+    "name": "Paneer Butter Masala",
+    "image": "https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600&auto=format&fit=crop&q=80",
+    "description": "Rich tomato-butter gravy simmered with soft high-protein paneer cubes.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Vegetarian", "High-Protein Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 15,
+    "cookMins": 20,
+    "baseServings": 2,
+    "difficulty": "Medium",
+    "estimatedCaloriesPerServing": 410,
+    "estimatedProteinPerServingG": 18,
+    "allergens": ["Dairy", "Cashews"],
+    "ingredients": [
+      { "name": "Paneer", "keyword": "paneer", "quantity": 200, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 250, "unit": "g" },
+      { "name": "Butter", "keyword": "butter", "quantity": 30, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Cashews", "keyword": "cashew", "quantity": 25, "unit": "g" }
+    ],
+    "steps": [
+      "Simmer tomatoes, onions, and cashews, then blend into a smooth puree.",
+      "Cook puree in butter with spices until fragrant.",
+      "Add paneer cubes and simmer for 5 minutes."
+    ]
+  },
+  {
+    "id": "rec-paneer-bhurji",
+    "name": "Paneer Bhurji",
+    "image": "https://images.unsplash.com/photo-1565557623262-b51c2513a641?w=600&auto=format&fit=crop&q=80",
+    "description": "Spiced scrambled paneer with onions, tomatoes, and green chillies in 15 mins.",
+    "categories": ["Breakfast", "Lunch", "Dinner", "North Indian", "Vegetarian", "High-Protein Meals", "Quick Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 8,
+    "cookMins": 10,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 310,
+    "estimatedProteinPerServingG": 20,
+    "allergens": ["Dairy"],
+    "ingredients": [
+      { "name": "Paneer", "keyword": "paneer", "quantity": 200, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 120, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 15, "unit": "ml" }
+    ],
+    "steps": [
+      "Sauté finely chopped onions and tomatoes with turmeric and chilli.",
+      "Crumble fresh paneer into the pan and toss for 4 minutes.",
+      "Garnish with coriander and serve with roti or toast."
+    ]
+  },
+  {
+    "id": "rec-dal-tadka",
+    "name": "Dal Tadka",
+    "image": "https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600&auto=format&fit=crop&q=80",
+    "description": "Comforting yellow toor dal finished with aromatic ghee-garlic tadka.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Vegetarian", "High-Protein Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 10,
+    "cookMins": 20,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 270,
+    "estimatedProteinPerServingG": 14,
+    "allergens": ["Dairy"],
+    "ingredients": [
+      { "name": "Toor Dal", "keyword": "toor dal", "quantity": 150, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 120, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 80, "unit": "g" },
+      { "name": "Ghee", "keyword": "ghee", "quantity": 15, "unit": "ml" },
+      { "name": "Garlic", "keyword": "garlic", "quantity": 15, "unit": "g" }
+    ],
+    "steps": [
+      "Pressure cook washed toor dal with turmeric and salt.",
+      "Prepare ghee tempering with garlic, onions, tomatoes, and cumin.",
+      "Pour tempering over dal and simmer for 4 minutes."
+    ]
+  },
+  {
+    "id": "rec-spinach-paneer",
+    "name": "Palak Paneer",
+    "image": "https://images.unsplash.com/photo-1601050690597-df0568f70950?w=600&auto=format&fit=crop&q=80",
+    "description": "Iron-rich blended spinach curry paired with soft paneer cubes.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Vegetarian", "High-Protein Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 12,
+    "cookMins": 18,
+    "baseServings": 2,
+    "difficulty": "Medium",
+    "estimatedCaloriesPerServing": 330,
+    "estimatedProteinPerServingG": 19,
+    "allergens": ["Dairy"],
+    "ingredients": [
+      { "name": "Spinach (Palak)", "keyword": "spinach", "quantity": 250, "unit": "g" },
+      { "name": "Paneer", "keyword": "paneer", "quantity": 200, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 80, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 100, "unit": "g" },
+      { "name": "Garlic", "keyword": "garlic", "quantity": 15, "unit": "g" }
+    ],
+    "steps": [
+      "Blanch spinach for 2 minutes and puree smooth.",
+      "Sauté garlic, onions, and tomatoes with spices.",
+      "Mix in spinach puree and paneer cubes, simmer 5 minutes."
+    ]
+  },
+  {
+    "id": "rec-veg-pulao",
+    "name": "Vegetable Pulao",
+    "image": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600&auto=format&fit=crop&q=80",
+    "description": "One-pot fragrant basmati rice cooked with mixed seasonal vegetables and whole spices.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Vegetarian", "Quick Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 10,
+    "cookMins": 20,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 340,
+    "estimatedProteinPerServingG": 8,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Basmati Rice", "keyword": "rice", "quantity": 200, "unit": "g" },
+      { "name": "Carrots", "keyword": "carrot", "quantity": 100, "unit": "g" },
+      { "name": "Potatoes", "keyword": "potato", "quantity": 120, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Ghee / Oil", "keyword": "ghee", "quantity": 20, "unit": "ml" }
+    ],
+    "steps": [
+      "Rinse and soak basmati rice for 15 minutes.",
+      "Sauté onions, carrots, potatoes, and spices in ghee.",
+      "Add rice and 2x water, cook covered until fluffy."
+    ]
+  },
+  {
+    "id": "rec-tomato-rice",
+    "name": "South Indian Tomato Rice",
+    "image": "https://images.unsplash.com/photo-1596797038530-2c107229654b?w=600&auto=format&fit=crop&q=80",
+    "description": "Tangy one-pot spiced tomato rice ready in under 25 minutes.",
+    "categories": ["Lunch", "Dinner", "South Indian", "Vegetarian", "Quick Meals"],
+    "dietary": "vegan",
+    "prepMins": 8,
+    "cookMins": 15,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 310,
+    "estimatedProteinPerServingG": 7,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Rice", "keyword": "rice", "quantity": 200, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 250, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 100, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 20, "unit": "ml" }
+    ],
+    "steps": [
+      "Sauté onions, ginger-garlic, and chopped tomatoes until mushy.",
+      "Add chilli powder, turmeric, and soaked rice.",
+      "Cook with water until rice is aromatic and fluffy."
+    ]
+  },
+  {
+    "id": "rec-chicken-curry",
+    "name": "Homestyle Chicken Curry",
+    "image": "https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600&auto=format&fit=crop&q=80",
+    "description": "Flavorful slow-simmered onion-tomato chicken curry rich in protein.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Non-Vegetarian", "High-Protein Meals"],
+    "dietary": "non-vegetarian",
+    "prepMins": 15,
+    "cookMins": 30,
+    "baseServings": 2,
+    "difficulty": "Medium",
+    "estimatedCaloriesPerServing": 390,
+    "estimatedProteinPerServingG": 32,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Chicken Curry Cut", "keyword": "chicken", "quantity": 400, "unit": "g" },
+      { "name": "Onions", "keyword": "onion", "quantity": 150, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 150, "unit": "g" },
+      { "name": "Curd", "keyword": "curd", "quantity": 60, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 25, "unit": "ml" }
+    ],
+    "steps": [
+      "Brown sliced onions in oil with ginger, garlic, and spices.",
+      "Add tomatoes and marinated chicken pieces, sear well.",
+      "Cover and simmer 20 minutes until tender."
+    ]
+  },
+  {
+    "id": "rec-egg-curry",
+    "name": "Dhaba Egg Curry",
+    "image": "https://images.unsplash.com/photo-1588166524941-3bf61a9c41db?w=600&auto=format&fit=crop&q=80",
+    "description": "Boiled farm eggs simmered in a rich spiced onion-tomato gravy.",
+    "categories": ["Lunch", "Dinner", "North Indian", "Non-Vegetarian", "High-Protein Meals", "Quick Meals"],
+    "dietary": "non-vegetarian",
+    "prepMins": 10,
+    "cookMins": 15,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 320,
+    "estimatedProteinPerServingG": 18,
+    "allergens": ["Eggs"],
+    "ingredients": [
+      { "name": "Eggs", "keyword": "egg", "quantity": 4, "unit": "pcs" },
+      { "name": "Onions", "keyword": "onion", "quantity": 120, "unit": "g" },
+      { "name": "Tomatoes", "keyword": "tomato", "quantity": 150, "unit": "g" },
+      { "name": "Cooking Oil", "keyword": "oil", "quantity": 20, "unit": "ml" }
+    ],
+    "steps": [
+      "Hard-boil eggs, peel, and lightly sear with turmeric.",
+      "Cook chopped onions and tomatoes with garam masala.",
+      "Simmer eggs in gravy for 6 minutes."
+    ]
+  },
+  {
+    "id": "rec-oats-breakfast",
+    "name": "High-Protein Oats Bowl",
+    "image": "https://images.unsplash.com/photo-1517673132405-a56a62b18caf?w=600&auto=format&fit=crop&q=80",
+    "description": "Creamy rolled oats cooked in milk, topped with banana and crunchy almonds.",
+    "categories": ["Breakfast", "Vegetarian", "High-Protein Meals", "Quick Meals"],
+    "dietary": "vegetarian",
+    "prepMins": 5,
+    "cookMins": 6,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 295,
+    "estimatedProteinPerServingG": 12,
+    "allergens": ["Dairy", "Tree Nuts"],
+    "ingredients": [
+      { "name": "Rolled Oats", "keyword": "oats", "quantity": 100, "unit": "g" },
+      { "name": "Milk", "keyword": "milk", "quantity": 400, "unit": "ml" },
+      { "name": "Bananas", "keyword": "banana", "quantity": 2, "unit": "pcs" },
+      { "name": "Almonds", "keyword": "almond", "quantity": 20, "unit": "g" }
+    ],
+    "steps": [
+      "Simmer rolled oats in milk for 5 minutes until creamy.",
+      "Top with sliced bananas and chopped almonds."
+    ]
+  },
+  {
+    "id": "rec-fruit-salad",
+    "name": "Fresh Seasonal Fruit Bowl",
+    "image": "https://images.unsplash.com/photo-1519996529931-28324d5a630e?w=600&auto=format&fit=crop&q=80",
+    "description": "Refreshing no-cook bowl of apples, bananas, and seasonal fruits.",
+    "categories": ["Breakfast", "Snacks", "Desserts", "Vegetarian", "Quick Meals"],
+    "dietary": "vegan",
+    "prepMins": 8,
+    "cookMins": 0,
+    "baseServings": 2,
+    "difficulty": "Easy",
+    "estimatedCaloriesPerServing": 165,
+    "estimatedProteinPerServingG": 2,
+    "allergens": [],
+    "ingredients": [
+      { "name": "Apples", "keyword": "apple", "quantity": 200, "unit": "g" },
+      { "name": "Bananas", "keyword": "banana", "quantity": 2, "unit": "pcs" },
+      { "name": "Almonds", "keyword": "almond", "quantity": 15, "unit": "g" }
+    ],
+    "steps": [
+      "Wash and dice fresh apples and bananas.",
+      "Toss lightly with chopped almonds and serve chilled."
+    ]
+  }
+]

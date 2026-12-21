@@ -1,112 +1,180 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
+  Pressable,
   TextInput,
   Platform,
-  Modal,
   ScrollView,
+  Animated,
+  Keyboard,
 } from 'react-native';
 import { Icon } from './Icon';
 import { useApp } from '../context/AppContext';
-import { getSearchSuggestionsDB } from '../services/database';
+import {
+  cleanSuggestionQuery,
+  getMultilingualSuggestions,
+  normalizeSearchText,
+} from '../services/multilingualSearchService';
+import { formatFullAddressLine, normalizeAddressType } from '../services/addressService';
+import { QUICKMART_LOGO_URI } from '../data/quickmartLogoUri';
 
 export const Header: React.FC = () => {
   const {
-    selectedAddress,
-    setSelectedAddress,
-    addresses,
+    products,
+    categories,
+    activeTab,
     selectedDeliveryAddress,
-    setSelectedDeliveryAddress,
-    addDeliveryAddress,
-    checkPincodeServiceability,
+    selectedAddressServiceability,
+    openAddressModal,
+    unreadNotificationCount,
+    openNotificationModal,
     recentSearches,
     addRecentSearch,
     clearRecentSearches,
     searchQuery,
     setSearchQuery,
     setActiveTab,
-    activeOrder,
     cartCount,
     currentUser,
-    showToast,
-    isAdmin,
-    setIsAdminMode,
   } = useApp();
 
-  const [addressModalVisible, setAddressModalVisible] = useState(false);
-  const [showAddAddressForm, setShowAddAddressForm] = useState(false);
+  const [draftQuery, setDraftQuery] = useState(searchQuery);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
-
-  // New Address Form States
-  const [newType, setNewType] = useState<'home' | 'office' | 'other'>('home');
-  const [newName, setNewName] = useState('');
-  const [newFlat, setNewFlat] = useState('');
-  const [newStreet, setNewStreet] = useState('');
-  const [newCity, setNewCity] = useState('Bangalore');
-  const [newPincode, setNewPincode] = useState('');
-  const [newPhone, setNewPhone] = useState('+91 98765 43210');
-  const [pincodeStatus, setPincodeStatus] = useState<string | null>(null);
+  const cartScale = useRef(new Animated.Value(1)).current;
+  const prevCartCountRef = useRef(cartCount);
+  const inputRef = useRef<TextInput>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedQueryRef = useRef<string>(searchQuery);
 
   useEffect(() => {
-    if (searchQuery.trim().length >= 2) {
-      getSearchSuggestionsDB(searchQuery, 6)
-        .then((res) => {
-          setSuggestions(res);
-        })
-        .catch(() => {
-          setSuggestions([]);
-        });
-    } else {
-      setSuggestions([]);
+    if (searchQuery !== lastCommittedQueryRef.current) {
+      lastCommittedQueryRef.current = searchQuery;
+      setDraftQuery(searchQuery);
     }
   }, [searchQuery]);
 
+  useEffect(() => {
+    if (activeTab === 'search') {
+      const t = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 60);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [activeTab]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (cartCount !== prevCartCountRef.current && cartCount > 0) {
+      Animated.sequence([
+        Animated.spring(cartScale, {
+          toValue: 1.18,
+          useNativeDriver: true,
+          speed: 35,
+          bounciness: 10,
+        }),
+        Animated.spring(cartScale, {
+          toValue: 1,
+          useNativeDriver: true,
+          speed: 25,
+        }),
+      ]).start();
+    }
+    prevCartCountRef.current = cartCount;
+  }, [cartCount, cartScale]);
+
+  const showSearchInput =
+    activeTab === 'home' || activeTab === 'search' || draftQuery.trim().length > 0;
+
+  // Debounce main search query updates (~300ms) to avoid redundant re-renders & API calls
+  const handleChangeSearchText = (text: string) => {
+    setDraftQuery(text);
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (text.trim().length === 0) {
+      lastCommittedQueryRef.current = '';
+      setSearchQuery('');
+      return;
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      lastCommittedQueryRef.current = text;
+      setSearchQuery(text);
+    }, 300);
+  };
+
+  // Live ranked autocomplete from active catalog, categories, brands & multilingual aliases
+  useEffect(() => {
+    const trimmed = draftQuery.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const qNorm = normalizeSearchText(trimmed);
+      const multiSuggestions = getMultilingualSuggestions(trimmed, 3);
+      const scored = new Map<string, number>();
+
+      const addCandidate = (label: string | undefined, weight: number) => {
+        const clean = String(label || '').trim();
+        if (!clean) return;
+        const norm = normalizeSearchText(clean);
+        if (!norm.includes(qNorm)) return;
+        const bonus = norm.startsWith(qNorm) ? 20 : 0;
+        const prevScore = scored.get(clean) || 0;
+        if (weight + bonus > prevScore) scored.set(clean, weight + bonus);
+      };
+
+      for (const c of categories) {
+        if (c.id !== 'all') addCandidate(c.name, 70);
+      }
+      for (const p of products) {
+        addCandidate(p.name, 90);
+        if (p.brand) addCandidate(p.brand, 75);
+        if (p.subcategory) addCandidate(p.subcategory, 60);
+      }
+
+      const catalogMatches = Array.from(scored.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([term]) => term);
+
+      const combined = Array.from(new Set([...multiSuggestions, ...catalogMatches])).slice(0, 8);
+      setSuggestions(combined);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [draftQuery, products, categories]);
+
+  const handleClearSearch = () => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    lastCommittedQueryRef.current = '';
+    setDraftQuery('');
+    setSearchQuery('');
+    setSuggestions([]);
+    inputRef.current?.focus();
+  };
+
   const handleSelectSearch = (term: string) => {
-    setSearchQuery(term);
-    addRecentSearch(term);
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    const clean = cleanSuggestionQuery(term);
+    lastCommittedQueryRef.current = clean;
+    setDraftQuery(clean);
+    setSearchQuery(clean);
+    if (clean) addRecentSearch(clean);
     setSearchFocused(false);
-  };
-
-  const handleVerifyPincode = async () => {
-    if (!newPincode.trim() || newPincode.trim().length < 6) {
-      showToast('Please enter a valid 6-digit PIN code');
-      return;
-    }
-    const res = await checkPincodeServiceability(newPincode.trim());
-    setPincodeStatus(res.message);
-  };
-
-  const handleSaveAddress = async () => {
-    if (!newFlat.trim() || !newStreet.trim() || !newPincode.trim()) {
-      showToast('Please fill flat, street and pincode');
-      return;
-    }
-    const flatStr = newFlat.trim();
-    const streetStr = newStreet.trim();
-    const cityStr = newCity.trim() || 'Bangalore';
-    const pinStr = newPincode.trim();
-    const titleStr = newName.trim() || (newType === 'home' ? 'Home' : 'Office');
-    const created = await addDeliveryAddress({
-      userId: currentUser?.id || 1,
-      type: newType,
-      name: titleStr,
-      title: titleStr,
-      flat: flatStr,
-      street: streetStr,
-      address: `${flatStr}, ${streetStr}, ${cityStr} - ${pinStr}`,
-      city: cityStr,
-      state: 'Karnataka',
-      pincode: pinStr,
-      phone: newPhone.trim(),
-      isDefault: false,
-    });
-    setSelectedDeliveryAddress(created);
-    setShowAddAddressForm(false);
-    setAddressModalVisible(false);
+    inputRef.current?.blur();
+    Keyboard.dismiss();
   };
 
   const getTimeGreeting = () => {
@@ -116,141 +184,257 @@ export const Header: React.FC = () => {
     return 'Good Evening';
   };
 
-  const displayName = currentUser?.name || 'Ravalika';
+  const displayName = currentUser?.name || 'Guest';
 
-  const POPULAR_SEARCHES = ['Basmati Rice', 'Amul Butter', 'Lay\'s', 'Face Cream', 'Earbuds', 'Dry Fruits'];
+  const addressLabel = selectedDeliveryAddress
+    ? normalizeAddressType(
+        selectedDeliveryAddress.addressType ||
+          selectedDeliveryAddress.type ||
+          selectedDeliveryAddress.title
+      )
+    : null;
+
+  const formattedAddressText = selectedDeliveryAddress
+    ? formatFullAddressLine(selectedDeliveryAddress) || selectedDeliveryAddress.address
+    : 'Select or add your delivery address';
+
+  const availabilityText = !selectedDeliveryAddress
+    ? 'Tap to check delivery availability'
+    : selectedAddressServiceability.isServiceable
+    ? selectedAddressServiceability.estimatedDelivery
+      ? `Delivering in ${selectedAddressServiceability.estimatedDelivery}`
+      : 'Delivering to your location'
+    : `Not serviceable (PIN ${selectedAddressServiceability.postalCode || 'N/A'})`;
+
+  const shortLocationTitle = selectedDeliveryAddress
+    ? selectedDeliveryAddress.landmark ||
+      selectedDeliveryAddress.city ||
+      formatFullAddressLine(selectedDeliveryAddress) ||
+      selectedDeliveryAddress.address
+    : 'Select Location';
+
+  const deliveryTimeLabel = !selectedDeliveryAddress
+    ? 'Tap to set delivery location'
+    : selectedAddressServiceability.isServiceable
+    ? `Delivery in ${selectedAddressServiceability.estimatedDelivery || '10 mins'}`
+    : `Not serviceable (PIN ${selectedAddressServiceability.postalCode || 'N/A'})`;
+
+  const POPULAR_SEARCHES = [
+    'Tomatoes',
+    'Fresh Milk',
+    'Basmati Rice',
+    'Fresh Apples',
+    'Atta',
+    "Lay's Chips",
+  ];
 
   return (
     <View style={styles.container}>
-      {/* Top Utility Row: Welcome Greeting & Cart Action */}
+      {/* Compact Sticky Top Header: Location + ETA (Left) | Notifications + Cart (Right) */}
       <View style={styles.utilityRow}>
-        <Text style={styles.welcomeGreeting}>
-          {getTimeGreeting()}, {displayName} 👋
-        </Text>
+        <TouchableOpacity
+          style={styles.locationBlock}
+          onPress={() => openAddressModal('list')}
+          activeOpacity={0.75}
+          accessibilityLabel="Change Delivery Location"
+        >
+          <View style={styles.locationPinCircle}>
+            <Icon name="location" size={18} color="#059669" />
+          </View>
+          <View style={styles.locationTextCol}>
+            <View style={styles.locationTitleRow}>
+              <Text style={styles.locationTitle} numberOfLines={1}>
+                {shortLocationTitle}
+              </Text>
+              {addressLabel && (
+                <View style={styles.headerAddrPill}>
+                  <Text style={styles.headerAddrPillText}>{addressLabel.toUpperCase()}</Text>
+                </View>
+              )}
+              <Icon name="chevron-down" size={15} color="#0F172A" />
+            </View>
+            <View style={styles.etaBadgeRow}>
+              <Icon
+                name={!selectedDeliveryAddress || selectedAddressServiceability.isServiceable ? 'flash' : 'alert-circle'}
+                size={11}
+                color={!selectedDeliveryAddress || selectedAddressServiceability.isServiceable ? '#059669' : '#DC2626'}
+              />
+              <Text
+                style={[
+                  styles.deliveryTimeSub,
+                  selectedDeliveryAddress &&
+                    !selectedAddressServiceability.isServiceable && { color: '#DC2626' },
+                ]}
+                numberOfLines={1}
+              >
+                {deliveryTimeLabel}
+              </Text>
+            </View>
+          </View>
+        </TouchableOpacity>
 
         <View style={styles.rightActionsRow}>
-          {isAdmin && (
+          {activeTab !== 'home' && activeTab !== 'search' && (
             <TouchableOpacity
-              style={styles.adminHeaderPill}
-              onPress={() => setIsAdminMode(true)}
-              activeOpacity={0.8}
+              style={styles.cartIconBtn}
+              onPress={() => {
+                setActiveTab('search');
+                setSearchFocused(true);
+              }}
+              activeOpacity={0.75}
+              accessibilityLabel="Search products"
             >
-              <Icon name="shield-checkmark" size={13} color="#059669" />
-              <Text style={styles.adminHeaderPillText}>Admin Hub</Text>
+              <Icon name="search" size={20} color="#1E293B" />
             </TouchableOpacity>
           )}
 
-          {activeOrder && activeOrder.status !== 'DELIVERED' && (
-            <TouchableOpacity
-              style={styles.liveOrderPill}
-              onPress={() => setActiveTab('tracking')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.pulseDot} />
-              <Icon name="bicycle" size={13} color="#059669" />
-              <Text style={styles.liveOrderPillText}>Live Track</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Cart Icon with Item Badge */}
+          {/* Notifications Bell Icon Button with Unread Badge */}
           <TouchableOpacity
             style={styles.cartIconBtn}
-            onPress={() => setActiveTab('cart')}
+            onPress={openNotificationModal}
             activeOpacity={0.75}
-            accessibilityLabel="Shopping Cart"
+            accessibilityLabel="Notifications"
           >
-            <Icon name="cart-outline" size={22} color="#1F2937" />
-            {cartCount > 0 && (
+            <Icon name="notifications-outline" size={20} color="#1E293B" />
+            {unreadNotificationCount > 0 && (
               <View style={styles.cartBadge}>
                 <Text style={styles.cartBadgeText}>
-                  {cartCount > 99 ? '99+' : cartCount}
+                  {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
                 </Text>
               </View>
             )}
           </TouchableOpacity>
+
+          {/* Shopping Cart Icon Button with Animated Real-Time Badge */}
+          <Animated.View style={{ transform: [{ scale: cartScale }] }}>
+            <TouchableOpacity
+              style={[styles.cartIconBtn, cartCount > 0 && styles.cartIconBtnActive]}
+              onPress={() => setActiveTab('cart')}
+              activeOpacity={0.75}
+              accessibilityLabel="Shopping Cart"
+            >
+              <Icon name="cart-outline" size={21} color={cartCount > 0 ? '#059669' : '#1E293B'} />
+              {cartCount > 0 && (
+                <View style={styles.cartBadge}>
+                  <Text style={styles.cartBadgeText}>
+                    {cartCount > 99 ? '99+' : cartCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </Animated.View>
         </View>
       </View>
 
-      {/* Brand & Delivery Location Row */}
-      <View style={styles.brandLocationRow}>
-        <View style={styles.brandBadge}>
-          <Icon name="flash" size={13} color="#FFFFFF" />
-          <Text style={styles.brandBadgeTitle}>QuickMart</Text>
-          <View style={styles.badgeDivider} />
-          <Text style={styles.brandBadgeTime}>10 MINS</Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.addressSelector}
-          onPress={() => {
-            setShowAddAddressForm(false);
-            setAddressModalVisible(true);
-          }}
-          activeOpacity={0.7}
-        >
-          <Icon name="location-outline" size={14} color="#059669" />
-          <View style={styles.addressMeta}>
-            <View style={styles.deliverToRow}>
-              <Text style={styles.deliverToLabel}>
-                DELIVER TO ({selectedDeliveryAddress?.type?.toUpperCase() || 'HOME'})
-              </Text>
-              <Icon name="chevron-down" size={11} color="#059669" />
-            </View>
-            <Text style={styles.addressValue} numberOfLines={1}>
-              {selectedDeliveryAddress
-                ? `${selectedDeliveryAddress.flat}, ${selectedDeliveryAddress.street} (${selectedDeliveryAddress.pincode})`
-                : selectedAddress}
-            </Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-
-      {/* Prominent Rounded Search Bar Row */}
+      {/* Always-Visible Sticky Search Bar on Home & Search */}
+      {showSearchInput && (
       <View style={styles.searchRow}>
-        <View style={styles.searchBar}>
-          <Icon name="search" size={18} color="#6B7280" style={styles.searchIcon} />
+        <Pressable
+          style={[styles.searchBar, searchFocused && styles.searchBarFocused]}
+          onPress={() => inputRef.current?.focus()}
+        >
+          <Icon
+            name="search"
+            size={18}
+            color={searchFocused ? '#059669' : '#64748B'}
+            style={styles.searchIcon}
+          />
           <TextInput
+            ref={inputRef}
             style={styles.searchInput}
-            placeholder="Search all 28 categories: food, electronics, beauty..."
-            placeholderTextColor="#9CA3AF"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onSubmitEditing={() => {
-              if (searchQuery.trim()) {
-                addRecentSearch(searchQuery.trim());
+            placeholder="Search fresh produce, dairy, snacks, brands..."
+            placeholderTextColor="#94A3B8"
+            value={draftQuery}
+            onChangeText={handleChangeSearchText}
+            autoCorrect={false}
+            autoCapitalize="none"
+            spellCheck={false}
+            underlineColorAndroid="transparent"
+            blurOnSubmit={true}
+            onFocus={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              setSearchFocused(true);
+            }}
+            onBlur={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = setTimeout(() => setSearchFocused(false), 250);
+            }}
+            onSubmitEditing={(e) => {
+              if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              const submitted =
+                typeof e?.nativeEvent?.text === 'string' ? e.nativeEvent.text : draftQuery;
+              const trimmed = submitted.trim();
+              lastCommittedQueryRef.current = submitted;
+              setDraftQuery(submitted);
+              setSearchQuery(submitted);
+              if (trimmed) {
+                addRecentSearch(trimmed);
               }
               setSearchFocused(false);
+              Keyboard.dismiss();
             }}
             returnKeyType="search"
-            clearButtonMode="while-editing"
+            accessibilityLabel="Search QuickMart products"
           />
-          {searchQuery.length > 0 && (
+          {draftQuery.length > 0 && (
             <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              onPressIn={() => {
+                if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              }}
+              onPress={handleClearSearch}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={styles.clearBtn}
+              accessibilityLabel="Clear search"
             >
-              <Icon name="close-circle" size={18} color="#9CA3AF" />
+              <Icon name="close-circle" size={18} color="#94A3B8" />
             </TouchableOpacity>
           )}
-        </View>
+          <TouchableOpacity
+            onPress={() => setActiveTab('voice-scan')}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            style={styles.searchActionPill}
+            accessibilityLabel="Voice search"
+          >
+            <Icon name="mic-outline" size={16} color="#059669" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setActiveTab('voice-scan')}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            style={[styles.searchActionPill, { marginLeft: 4 }]}
+            accessibilityLabel="Barcode and list scanner"
+          >
+            <Icon name="scan-outline" size={16} color="#059669" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setActiveTab('smart-assistant')}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            style={[styles.searchActionPill, { marginLeft: 4 }]}
+            accessibilityLabel="QuickMart Smart Assistant"
+          >
+            <Icon name="bot" size={16} color="#059669" />
+          </TouchableOpacity>
+        </Pressable>
 
-        {/* Live Search Suggestions (Autocomplete) */}
-        {suggestions.length > 0 && searchQuery.length > 0 && (
+        {/* Live Search Suggestions (Autocomplete) — visible only while search input is active */}
+        {searchFocused && suggestions.length > 0 && draftQuery.trim().length > 0 && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.suggestionsScroll}
           >
             {suggestions.map((s, idx) => (
               <TouchableOpacity
                 key={idx}
                 style={styles.suggestionPill}
+                onPressIn={() => {
+                  if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                }}
                 onPress={() => handleSelectSearch(s)}
                 activeOpacity={0.8}
               >
-                <Icon name="search-outline" size={11} color="#059669" />
+                <Icon name="search" size={11} color="#059669" />
                 <Text style={styles.suggestionText} numberOfLines={1}>
                   {s}
                 </Text>
@@ -260,13 +444,18 @@ export const Header: React.FC = () => {
         )}
 
         {/* Recent Searches & Popular Searches When Search Is Focused & Input is empty */}
-        {searchFocused && searchQuery.length === 0 && (
+        {searchFocused && draftQuery.trim().length === 0 && (
           <View style={styles.searchDropdownCard}>
             {recentSearches.length > 0 && (
               <View style={{ marginBottom: 10 }}>
                 <View style={styles.searchDropdownHeader}>
                   <Text style={styles.searchDropdownTitle}>Recent Searches</Text>
-                  <TouchableOpacity onPress={clearRecentSearches}>
+                  <TouchableOpacity
+                    onPressIn={() => {
+                      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                    }}
+                    onPress={clearRecentSearches}
+                  >
                     <Text style={styles.searchClearText}>Clear</Text>
                   </TouchableOpacity>
                 </View>
@@ -275,9 +464,12 @@ export const Header: React.FC = () => {
                     <TouchableOpacity
                       key={i}
                       style={styles.recentSearchTag}
+                      onPressIn={() => {
+                        if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                      }}
                       onPress={() => handleSelectSearch(term)}
                     >
-                      <Icon name="time-outline" size={12} color="#6B7280" />
+                      <Icon name="time" size={12} color="#6B7280" />
                       <Text style={styles.recentSearchTagText}>{term}</Text>
                     </TouchableOpacity>
                   ))}
@@ -286,15 +478,18 @@ export const Header: React.FC = () => {
             )}
 
             <View>
-              <Text style={styles.searchDropdownTitle}>Popular Right Now 🔥</Text>
+              <Text style={styles.searchDropdownTitle}>Popular Searches</Text>
               <View style={styles.searchTagsWrap}>
                 {POPULAR_SEARCHES.map((term, i) => (
                   <TouchableOpacity
                     key={i}
                     style={styles.popularSearchTag}
+                    onPressIn={() => {
+                      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                    }}
                     onPress={() => handleSelectSearch(term)}
                   >
-                    <Icon name="trending-up" size={12} color="#059669" />
+                    <Icon name="sparkles" size={12} color="#059669" />
                     <Text style={styles.popularSearchTagText}>{term}</Text>
                   </TouchableOpacity>
                 ))}
@@ -303,210 +498,7 @@ export const Header: React.FC = () => {
           </View>
         )}
       </View>
-
-      {/* Delivery Location Selection & Management Modal */}
-      <Modal
-        visible={addressModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setAddressModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleRow}>
-                <Icon name="location" size={18} color="#059669" />
-                <Text style={styles.modalTitle}>
-                  {showAddAddressForm ? 'Add Delivery Address' : 'Select Delivery Location'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setAddressModalVisible(false);
-                  setShowAddAddressForm(false);
-                }}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Icon name="close" size={20} color="#6B7280" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
-              {!showAddAddressForm ? (
-                <>
-                  {addresses.map((addr) => {
-                    const isSelected = selectedDeliveryAddress?.id === addr.id;
-                    return (
-                      <TouchableOpacity
-                        key={addr.id}
-                        style={[
-                          styles.addressItem,
-                          isSelected && styles.addressItemSelected,
-                        ]}
-                        onPress={() => {
-                          setSelectedDeliveryAddress(addr);
-                          setAddressModalVisible(false);
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <View
-                          style={[
-                            styles.radioCircle,
-                            isSelected && styles.radioCircleSelected,
-                          ]}
-                        >
-                          {isSelected && <View style={styles.radioInnerDot} />}
-                        </View>
-
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Text
-                              style={[
-                                styles.addressTitleText,
-                                isSelected && styles.addressTitleTextSelected,
-                              ]}
-                            >
-                              {addr.name}
-                            </Text>
-                            <View style={styles.addressTypeBadge}>
-                              <Text style={styles.addressTypeBadgeText}>
-                                {(addr.type || 'home').toUpperCase()}
-                              </Text>
-                            </View>
-                          </View>
-                          <Text style={styles.addressFullText} numberOfLines={2}>
-                            {addr.flat}, {addr.street}, {addr.city} - {addr.pincode}
-                          </Text>
-                          <Text style={styles.addressPhoneText}>📞 {addr.phone}</Text>
-                        </View>
-
-                        {isSelected && (
-                          <Icon name="checkmark-circle" size={18} color="#059669" />
-                        )}
-                      </TouchableOpacity>
-                    );
-                  })}
-
-                  <TouchableOpacity
-                    style={styles.addNewAddrBtn}
-                    onPress={() => setShowAddAddressForm(true)}
-                    activeOpacity={0.8}
-                  >
-                    <Icon name="add-circle-outline" size={18} color="#059669" />
-                    <Text style={styles.addNewAddrBtnText}>+ Add New Address</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <View style={styles.addFormContainer}>
-                  {/* Address Type Selector */}
-                  <View style={styles.typeSelectorRow}>
-                    {(['home', 'office', 'other'] as const).map((t) => (
-                      <TouchableOpacity
-                        key={t}
-                        style={[
-                          styles.typePill,
-                          newType === t && styles.typePillActive,
-                        ]}
-                        onPress={() => setNewType(t)}
-                      >
-                        <Icon
-                          name={t === 'home' ? 'home' : t === 'office' ? 'business' : 'location'}
-                          size={14}
-                          color={newType === t ? '#FFFFFF' : '#4B5563'}
-                        />
-                        <Text
-                          style={[
-                            styles.typePillText,
-                            newType === t && styles.typePillTextActive,
-                          ]}
-                        >
-                          {t.toUpperCase()}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Address Label (e.g. My Apartment, HQ)"
-                    value={newName}
-                    onChangeText={setNewName}
-                  />
-
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Flat / House / Door No. *"
-                    value={newFlat}
-                    onChangeText={setNewFlat}
-                  />
-
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Street / Area / Colony *"
-                    value={newStreet}
-                    onChangeText={setNewStreet}
-                  />
-
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TextInput
-                      style={[styles.formInput, { flex: 1 }]}
-                      placeholder="City"
-                      value={newCity}
-                      onChangeText={setNewCity}
-                    />
-                    <TextInput
-                      style={[styles.formInput, { flex: 1 }]}
-                      placeholder="PIN Code *"
-                      keyboardType="numeric"
-                      maxLength={6}
-                      value={newPincode}
-                      onChangeText={(t) => {
-                        setNewPincode(t);
-                        setPincodeStatus(null);
-                      }}
-                    />
-                  </View>
-
-                  {/* Pincode verification button */}
-                  <TouchableOpacity
-                    style={styles.verifyPincodeBtn}
-                    onPress={handleVerifyPincode}
-                  >
-                    <Icon name="shield-checkmark" size={13} color="#059669" />
-                    <Text style={styles.verifyPincodeBtnText}>Verify PIN Code Serviceability</Text>
-                  </TouchableOpacity>
-                  {pincodeStatus && (
-                    <Text style={styles.pincodeStatusText}>{pincodeStatus}</Text>
-                  )}
-
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Mobile Number"
-                    keyboardType="phone-pad"
-                    value={newPhone}
-                    onChangeText={setNewPhone}
-                  />
-
-                  <View style={styles.formActionButtons}>
-                    <TouchableOpacity
-                      style={styles.cancelBtn}
-                      onPress={() => setShowAddAddressForm(false)}
-                    >
-                      <Text style={styles.cancelBtnText}>Back</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.saveAddrBtn}
-                      onPress={handleSaveAddress}
-                    >
-                      <Text style={styles.saveAddrBtnText}>Save & Deliver Here</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      )}
     </View>
   );
 };
@@ -515,21 +507,88 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: '#FFFFFF',
     paddingTop: Platform.OS === 'ios' ? 8 : 10,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: '#F1F5F9',
   },
   utilityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
   },
-  welcomeGreeting: {
-    fontSize: 12,
+  locationBlock: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 10,
+    gap: 8,
+  },
+  locationPinCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  locationTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  locationTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  locationTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    flexShrink: 1,
+  },
+  headerAddrPill: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  headerAddrPillText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  etaBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: 1,
+  },
+  deliveryTimeSub: {
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#059669',
+    flexShrink: 1,
+  },
+  cartIconBtnActive: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  iconBtnActive: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+    borderWidth: 1,
+  },
+  welcomeGreeting: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#059669',
+    letterSpacing: -0.3,
   },
   rightActionsRow: {
     flexDirection: 'row',
@@ -599,75 +658,131 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
   },
-  brandLocationRow: {
+  deliveryLocationCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     marginBottom: 10,
-    gap: 10,
+    gap: 8,
   },
-  brandBadge: {
-    flexDirection: 'row',
+  deliveryLocationCardWarning: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  locationPinBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#ECFDF5',
     alignItems: 'center',
-    backgroundColor: '#059669',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 8,
-    gap: 4,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
   },
-  brandBadgeTitle: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 11,
-    letterSpacing: 0.3,
-  },
-  badgeDivider: {
-    width: 1,
-    height: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  brandBadgeTime: {
-    color: '#D1FAE5',
-    fontWeight: '700',
-    fontSize: 10,
-  },
-  addressSelector: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  locationPinBoxWarning: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
   },
   addressMeta: {
     flex: 1,
   },
-  deliverToRow: {
+  deliverToTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 5,
+    marginBottom: 2,
   },
   deliverToLabel: {
     fontSize: 9,
     fontWeight: '800',
+    color: '#6B7280',
+    letterSpacing: 0.5,
+  },
+  addressTypeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  addressTypeChipText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  availabilityDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  availabilityText: {
+    flex: 1,
+    fontSize: 9.5,
+    fontWeight: '700',
     color: '#059669',
-    letterSpacing: 0.6,
+  },
+  availabilityTextWarning: {
+    color: '#DC2626',
   },
   addressValue: {
     fontSize: 12,
     fontWeight: '700',
     color: '#111827',
   },
+  changeLocationBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  changeLocationText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#059669',
+  },
   searchRow: {
     flexDirection: 'column',
+    marginTop: 10,
   },
   searchBar: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    borderRadius: 22,
-    paddingHorizontal: 14,
-    height: 44,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    height: 46,
     borderWidth: 1.2,
-    borderColor: '#E5E7EB',
+    borderColor: '#E2E8F0',
+  },
+  searchBarFocused: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#059669',
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  searchActionPill: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   suggestionsScroll: {
     flexDirection: 'row',
@@ -696,221 +811,16 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    height: '100%',
+    minHeight: 40,
+    fontSize: 13.5,
     color: '#111827',
     paddingVertical: 0,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   clearBtn: {
     padding: 2,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  modalTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#111827',
-  },
-  addressItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: '#F3F4F6',
-    backgroundColor: '#F9FAFB',
-    marginBottom: 10,
-    gap: 10,
-  },
-  addressItemSelected: {
-    borderColor: '#10B981',
-    backgroundColor: '#ECFDF5',
-  },
-  radioCircle: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
-    borderColor: '#D1D5DB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioCircleSelected: {
-    borderColor: '#059669',
-  },
-  radioInnerDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: '#059669',
-  },
-  addressTitleText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#374151',
-    marginBottom: 2,
-  },
-  addressTitleTextSelected: {
-    color: '#065F46',
-  },
-  addressFullText: {
-    fontSize: 11,
-    color: '#6B7280',
-  },
-  addressPhoneText: {
-    fontSize: 10.5,
-    color: '#059669',
-    marginTop: 2,
-    fontWeight: '600',
-  },
-  addressTypeBadge: {
-    backgroundColor: '#E0F2FE',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 4,
-  },
-  addressTypeBadgeText: {
-    fontSize: 9.5,
-    color: '#0369A1',
-    fontWeight: '800',
-  },
-  addNewAddrBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    borderWidth: 1.5,
-    borderColor: '#059669',
-    borderStyle: 'dashed',
-    borderRadius: 12,
-    marginTop: 6,
-    backgroundColor: '#F0FDF4',
-  },
-  addNewAddrBtnText: {
-    color: '#059669',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  addFormContainer: {
-    paddingVertical: 4,
-  },
-  typeSelectorRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  typePill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  typePillActive: {
-    backgroundColor: '#059669',
-    borderColor: '#059669',
-  },
-  typePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
-  typePillTextActive: {
-    color: '#FFFFFF',
-  },
-  formInput: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: Platform.OS === 'ios' ? 10 : 8,
-    fontSize: 13,
-    color: '#1F2937',
-    marginBottom: 10,
-  },
-  verifyPincodeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#ECFDF5',
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-  },
-  verifyPincodeBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#065F46',
-  },
-  pincodeStatusText: {
-    fontSize: 11,
-    color: '#059669',
-    fontWeight: '700',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  formActionButtons: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-  },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: '#F3F4F6',
-    alignItems: 'center',
-  },
-  cancelBtnText: {
-    color: '#4B5563',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  saveAddrBtn: {
-    flex: 2,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: '#059669',
-    alignItems: 'center',
-  },
-  saveAddrBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 13,
   },
   searchDropdownCard: {
     backgroundColor: '#FFFFFF',

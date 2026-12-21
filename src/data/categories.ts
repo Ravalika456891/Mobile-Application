@@ -79,7 +79,7 @@ export const MARKETPLACE_CATEGORIES: Category[] = [
     icon: 'fast-food-outline',
     badge: 'Crunchy',
     color: '#EC4899',
-    image: 'https://images.unsplash.com/photo-1621996346565-e3d5d6281604?w=600&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=600&auto=format&fit=crop&q=80',
     description: 'Potato chips, crispy namkeen, imported chocolates, crunchy popcorn, cookies, and healthy bites.',
     subcategories: [
       'Chips & Crisps',
@@ -415,7 +415,7 @@ export const PHASE1_CATEGORIES: Category[] = [
     icon: 'fast-food-outline',
     badge: 'Crunchy',
     color: '#DB2777',
-    image: 'https://images.unsplash.com/photo-1621996346565-e3d5d6281604?w=600&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=600&auto=format&fit=crop&q=80',
     description: 'Crispy potato chips, namkeen, premium chocolates, biscuits, popcorn, nachos and roasted healthy snacks.',
     subcategories: [
       'Chips & Crisps',
@@ -555,6 +555,25 @@ export const PHASE1_CATEGORIES: Category[] = [
       'Cleaned Prawns',
       'Fresh Fish Cuts',
       'Mutton & Lamb',
+    ],
+  },
+  {
+    id: 'dry-fruits-nuts-seeds',
+    name: 'Dry Fruits, Nuts & Seeds',
+    icon: 'nutrition-outline',
+    badge: 'Healthy',
+    color: '#B45309',
+    image: 'https://images.unsplash.com/photo-1599599810769-bcde5a160d32?w=600&auto=format&fit=crop&q=80',
+    description: 'California almonds, Goan cashews, Chilean walnuts, roasted pistachios, soft dates, raisins, chia & flax seeds and festive gift packs.',
+    subcategories: [
+      'Almonds & Badam',
+      'Cashews & Kaju',
+      'Walnuts & Akhrot',
+      'Pistachios & Pista',
+      'Dates & Khajoor',
+      'Raisins, Figs & Dried Berries',
+      'Chia, Flax & Pumpkin Seeds',
+      'Trail Mixes & Gift Packs',
     ],
   },
 ];
@@ -878,20 +897,23 @@ export const PHASE3_CATEGORIES: Category[] = [
   },
 ];
 
-export const ALL_28_CATEGORIES: Category[] = [
+export const ALL_29_CATEGORIES: Category[] = [
   ...PHASE1_CATEGORIES,
   ...PHASE2_CATEGORIES,
   ...PHASE3_CATEGORIES,
 ];
 
+// Backward-compatible alias retained so existing imports continue working seamlessly
+export const ALL_28_CATEGORIES: Category[] = ALL_29_CATEGORIES;
+
 export const CATEGORIES: Category[] = [
   { id: 'all', name: 'All Departments', icon: 'grid-outline', color: '#10B981' },
-  ...ALL_28_CATEGORIES,
+  ...ALL_29_CATEGORIES,
 ];
 
 export const getCategoryById = (categoryId: CategoryId): Category | undefined => {
   return (
-    ALL_28_CATEGORIES.find((c) => c.id === categoryId) ||
+    ALL_29_CATEGORIES.find((c) => c.id === categoryId) ||
     CATEGORIES.find((c) => c.id === categoryId) ||
     MARKETPLACE_CATEGORIES.find((c) => c.id === categoryId)
   );
@@ -899,7 +921,7 @@ export const getCategoryById = (categoryId: CategoryId): Category | undefined =>
 
 export const getCategorySubcategories = (categoryId: CategoryId): string[] => {
   const cat =
-    ALL_28_CATEGORIES.find((c) => c.id === categoryId) ||
+    ALL_29_CATEGORIES.find((c) => c.id === categoryId) ||
     MARKETPLACE_CATEGORIES.find((c) => c.id === categoryId);
   return cat?.subcategories || [];
 };

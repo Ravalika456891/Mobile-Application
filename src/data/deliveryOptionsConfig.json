@@ -1,0 +1,66 @@
+{
+  "version": "1.0.0",
+  "isLocalPrototype": true,
+  "disclaimer": "Local prototype configuration — production delivery fees, express eligibility, scheduling capacity, and fulfillment require centralized backend validation.",
+  "express": {
+    "id": "express",
+    "label": "Express Delivery",
+    "subtitle": "Priority dispatch for eligible local staples",
+    "surchargePaise": 1500
+  },
+  "standard": {
+    "id": "standard",
+    "label": "Standard Delivery",
+    "subtitle": "Regular doorstep delivery (Free above zone threshold)",
+    "surchargePaise": 0
+  },
+  "saver": {
+    "id": "saver",
+    "label": "Saver Delivery",
+    "subtitle": "Flexible window with lower delivery fee when standard charge applies",
+    "discountOffStandardPaise": 1000,
+    "minFeePaise": 1000,
+    "etaNote": "Flexible non-priority delivery window"
+  },
+  "scheduled": {
+    "id": "scheduled",
+    "label": "Scheduled Delivery",
+    "subtitle": "Pick an upcoming date & available time slot",
+    "surchargePaise": 0,
+    "minLeadMinutes": 60,
+    "horizonDays": 7,
+    "timeSlots": [
+      { "id": "slot_08_10", "label": "08:00 AM – 10:00 AM", "startHour": 8, "endHour": 10 },
+      { "id": "slot_10_12", "label": "10:00 AM – 12:00 PM", "startHour": 10, "endHour": 12 },
+      { "id": "slot_12_14", "label": "12:00 PM – 02:00 PM", "startHour": 12, "endHour": 14 },
+      { "id": "slot_16_18", "label": "04:00 PM – 06:00 PM", "startHour": 16, "endHour": 18 },
+      { "id": "slot_18_20", "label": "06:00 PM – 08:00 PM", "startHour": 18, "endHour": 20 },
+      { "id": "slot_20_22", "label": "08:00 PM – 10:00 PM", "startHour": 20, "endHour": 22 }
+    ]
+  },
+  "packagingOptions": [
+    {
+      "id": "standard",
+      "label": "Standard Protective Packaging",
+      "description": "Default hygienic packaging for food safety and damage protection.",
+      "feePaise": 0
+    },
+    {
+      "id": "minimal_no_bag",
+      "label": "Minimal Packaging (Skip Extra Carry Bags)",
+      "description": "Reduces optional outer carry bags while retaining mandatory food-hygiene & leak protection.",
+      "feePaise": 0
+    },
+    {
+      "id": "reusable_where_available",
+      "label": "Reusable Crate / Bag Where Supported",
+      "description": "Uses returnable transport crates only on supported orders (subject to hub availability; standard protection kept).",
+      "feePaise": 0
+    }
+  ],
+  "giftOptions": {
+    "giftWrapFeePaise": 2900,
+    "maxMessageLength": 160,
+    "invoiceRetainedNotice": "Official tax/order invoice remains recorded on your customer account for warranty & refunds; recipient slip can hide itemized prices where supported."
+  }
+}

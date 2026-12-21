@@ -1,0 +1,600 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper: Only verified custom-claim administrators may access admin operations
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
+    // Role-Based Access Control (Phase 9 — Strict Explicit Claim):
+    // Supports super_admin, store_manager, inventory_manager, order_manager, customer_support, delivery_manager
+    function hasAdminRole(allowedRoles) {
+      return isAdmin()
+        && request.auth.token.role is string
+        && request.auth.token.role in allowedRoles;
+    }
+
+    // Approved Delivery Partner Claim (Phase 10)
+    function isDeliveryPartner() {
+      return request.auth != null && request.auth.token.deliveryPartner == true;
+    }
+
+    // Authorized Licensed Pharmacist Claim (Medicines & Healthcare Module)
+    // Strictly separated from general administrator permissions so ONLY pharmacists review prescriptions
+    function isPharmacist() {
+      return request.auth != null && request.auth.token.pharmacist == true;
+    }
+
+    // Strict whitelist of customer profile fields:
+    // Blocks storing passwords, OTPs, tokens, or self-assigned admin/role flags
+    function hasOnlyAllowedUserKeys(data) {
+      return data.keys().hasOnly([
+        'uid',
+        'fullName',
+        'email',
+        'phoneNumber',
+        'emailVerified',
+        'createdAt',
+        'updatedAt'
+      ]);
+    }
+
+    function isValidCustomerProfile(userId, data) {
+      return hasOnlyAllowedUserKeys(data)
+        && data.uid is string
+        && data.uid == userId
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.fullName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 150
+        && data.phoneNumber is string
+        && data.phoneNumber.size() >= 10
+        && data.phoneNumber.size() <= 16
+        && data.emailVerified is bool
+        && (!data.emailVerified || request.auth.token.email_verified == true);
+    }
+
+    // Strict whitelist & validation for private customer delivery addresses:
+    // Path: users/{userId}/addresses/{addressId}
+    function hasOnlyAllowedAddressKeys(data) {
+      return data.keys().hasOnly([
+        'addressId',
+        'userId',
+        'customerName',
+        'phoneNumber',
+        'houseNumber',
+        'buildingName',
+        'street',
+        'locality',
+        'landmark',
+        'city',
+        'state',
+        'postalCode',
+        'country',
+        'latitude',
+        'longitude',
+        'addressType',
+        'isDefault',
+        'createdAt',
+        'updatedAt'
+      ]);
+    }
+
+    function isValidCoordOrNull(val, minVal, maxVal) {
+      return val == null || ((val is int || val is float) && val >= minVal && val <= maxVal);
+    }
+
+    function isValidCustomerAddress(userId, addressId, data) {
+      return hasOnlyAllowedAddressKeys(data)
+        && data.addressId is string
+        && data.addressId == addressId
+        && data.userId is string
+        && data.userId == userId
+        && data.customerName is string
+        && data.customerName.size() >= 2
+        && data.customerName.size() <= 100
+        && data.phoneNumber is string
+        && data.phoneNumber.size() >= 10
+        && data.phoneNumber.size() <= 16
+        && data.houseNumber is string
+        && data.houseNumber.size() >= 1
+        && data.houseNumber.size() <= 100
+        && data.buildingName is string
+        && data.buildingName.size() <= 120
+        && data.street is string
+        && data.street.size() >= 2
+        && data.street.size() <= 150
+        && data.locality is string
+        && data.locality.size() >= 2
+        && data.locality.size() <= 120
+        && data.landmark is string
+        && data.landmark.size() <= 150
+        && data.city is string
+        && data.city.size() >= 2
+        && data.city.size() <= 80
+        && data.state is string
+        && data.state.size() >= 2
+        && data.state.size() <= 80
+        && data.postalCode is string
+        && data.postalCode.matches('^[1-9][0-9]{5}$')
+        && data.country is string
+        && data.country.size() >= 2
+        && data.country.size() <= 60
+        && isValidCoordOrNull(data.latitude, -90, 90)
+        && isValidCoordOrNull(data.longitude, -180, 180)
+        && data.addressType in ['Home', 'Work', 'Other']
+        && data.isDefault is bool;
+    }
+
+    // Strict whitelist & validation for private customer cart items:
+    // Path: users/{userId}/cart/{productId}
+    // Never stores client-supplied prices; product metadata & price always come from catalog/backend.
+    function isValidCartItem(productId, data) {
+      return data.keys().hasOnly([
+        'productId',
+        'quantity',
+        'addedAt',
+        'updatedAt'
+      ])
+        && data.productId is string
+        && data.productId == productId
+        && data.quantity is int
+        && data.quantity >= 1
+        && data.quantity <= 99;
+    }
+
+    // Customer Profiles, Private Delivery Addresses & Private Cart:
+    // - Customers can access ONLY their own profile, addresses, and cart (uid == request.auth.uid)
+    // - Never exposed publicly; cross-customer read/write/list is strictly denied
+    match /users/{userId} {
+      allow get: if request.auth != null
+        && (request.auth.uid == userId
+            || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']));
+      allow list: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']);
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && isValidCustomerProfile(userId, request.resource.data);
+      allow update: if (request.auth != null
+          && request.auth.uid == userId
+          && isValidCustomerProfile(userId, request.resource.data)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.createdAt == resource.data.createdAt)
+        || hasAdminRole(['super_admin', 'store_manager']);
+      allow delete: if false;
+
+      match /addresses/{addressId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && isValidCustomerAddress(userId, addressId, request.resource.data);
+        allow update: if request.auth != null
+          && request.auth.uid == userId
+          && isValidCustomerAddress(userId, addressId, request.resource.data)
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.addressId == resource.data.addressId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /cart/{productId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && isValidCartItem(productId, request.resource.data);
+        allow update: if request.auth != null
+          && request.auth.uid == userId
+          && isValidCartItem(productId, request.resource.data)
+          && request.resource.data.productId == resource.data.productId
+          && request.resource.data.addedAt == resource.data.addedAt;
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Customer Notifications (Phase 8): Customers can read & mark read ONLY; never create/send
+      match /notifications/{notificationId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+          && request.resource.data.isRead is bool;
+        allow create, delete: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']);
+      }
+
+      // Customer FCM Device Tokens (Phase 8): Owner-only multi-device token registration & cleanup
+      match /devices/{deviceId} {
+        allow get, list, delete: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly([
+            'deviceId',
+            'token',
+            'platform',
+            'notificationsEnabled',
+            'promotionalOptIn',
+            'updatedAt'
+          ]);
+      }
+
+      // Smart Shopping Preferences (Budget, Dietary, Expiry Reminders — Phase 2 & 3):
+      // Strictly owner-only; zero cross-customer read/write access.
+      match /smartPreferences/{prefId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && prefId in ['budget', 'dietary', 'expiryReminders']
+          && request.resource.data.customerId == userId;
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // My Kitchen Household Inventory (Phase 3):
+      // Owner-only with non-negative quantity enforcement.
+      match /kitchenInventory/{itemId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.customerId == userId
+          && request.resource.data.availableQuantity is number
+          && request.resource.data.availableQuantity >= 0
+          && request.resource.data.purchasedQuantity is number
+          && request.resource.data.purchasedQuantity > 0;
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // My Kitchen Consumption Audit Log (Phase 3): Owner-only read & append-only create.
+      match /kitchenConsumptionHistory/{entryId} {
+        allow get, list: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.customerId == userId;
+        allow update, delete: if false;
+      }
+    }
+
+    // Product Catalog: Intended customers can read; customers CANNOT create, modify prices/stock, or delete
+    match /products/{productId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+    }
+
+    // Shopping Categories: Intended customers can read; writes restricted to administrators
+    match /categories/{categoryId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+    }
+
+    // Coupons Collection: Authenticated customers may list; only store/super admins can create or modify
+    match /coupons/{couponCode} {
+      allow get: if true;
+      allow list: if request.auth != null;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager']);
+    }
+
+    // Orders Collection:
+    // - Customers can read ONLY their own orders (`resource.data.userId == request.auth.uid`)
+    // - Mobile clients can NEVER directly create orders or modify orderStatus, paymentStatus, or totals
+    match /orders/{orderId} {
+      allow get, list: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager', 'customer_support']));
+      allow create, update: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+      allow delete: if false;
+
+      // Order Status History (Phase 8): Read-only for order owner; immutable to customers
+      match /statusHistory/{eventId} {
+        allow get, list: if request.auth != null
+          && (get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+              || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager', 'customer_support']));
+        allow create, update: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+        allow delete: if false;
+      }
+    }
+
+    // Delivery Partners Registry (Phase 8 & 10):
+    // - Partner can read ONLY their own profile and toggle ONLY `isAvailable` / `updatedAt`
+    // - Admin / Delivery Manager manages approvalStatus & registration
+    match /deliveryPartners/{partnerId} {
+      allow get: if isAdmin() || (isDeliveryPartner() && request.auth.uid == partnerId);
+      allow list: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+      allow update: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager'])
+        || (isDeliveryPartner()
+            && request.auth.uid == partnerId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isAvailable', 'updatedAt'])
+            && request.resource.data.isAvailable is bool);
+      allow create, delete: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+    }
+
+    // Delivery Assignments (Phase 8 & 10): Customer sees ONLY their own order's assignment; partner sees ONLY assigned; backend writes
+    match /deliveryAssignments/{assignmentId} {
+      allow get, list: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || (isDeliveryPartner() && resource.data.partnerId == request.auth.uid)
+            || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']));
+      allow create, update: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+      allow delete: if false;
+
+      match /statusHistory/{eventId} {
+        allow get, list: if request.auth != null
+          && (get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.userId == request.auth.uid
+              || (isDeliveryPartner() && get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.partnerId == request.auth.uid)
+              || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']));
+        allow create, update: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+        allow delete: if false;
+      }
+    }
+
+    // Authorized Live Delivery Locations (Phase 10): Readable ONLY by order owner, assigned partner, or admin during active delivery
+    match /deliveryLocations/{assignmentId} {
+      allow get: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || (isDeliveryPartner() && resource.data.partnerId == request.auth.uid)
+            || hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']));
+      allow list: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Delivery Partner Earnings & Settlements (Phase 10): Partner read-only own records; NEVER partner-writable
+    match /deliveryEarnings/{earningId} {
+      allow get, list: if (isDeliveryPartner() && resource.data.partnerId == request.auth.uid)
+        || hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+    }
+
+    match /deliverySettlements/{settlementId} {
+      allow get, list: if (isDeliveryPartner() && resource.data.partnerId == request.auth.uid)
+        || hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+    }
+
+    // Partner COD Collections (Phase 10): Partner read-only own records; backend/admin writes & reconciliation
+    match /codCollections/{collectionId} {
+      allow get, list: if (isDeliveryPartner() && resource.data.partnerId == request.auth.uid)
+        || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'delivery_manager']);
+    }
+
+    // Customer Support Tickets (Phase 8): Owner read/create with `autoRefundApproved == false`; admin updates
+    match /supportTickets/{ticketId} {
+      allow get, list: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']));
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly([
+          'ticketId',
+          'orderId',
+          'userId',
+          'category',
+          'description',
+          'status',
+          'autoRefundApproved',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Open'
+        && request.resource.data.autoRefundApproved == false;
+      allow update: if hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']);
+      allow delete: if false;
+    }
+
+    // Verified Order Reviews (Phase 8): Only owner of a DELIVERED order can create once (deterministic ID enforces no duplicates)
+    match /reviews/{reviewId} {
+      allow get, list: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || hasAdminRole(['super_admin', 'store_manager', 'customer_support']));
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly([
+          'reviewId',
+          'orderId',
+          'userId',
+          'orderRating',
+          'deliveryRating',
+          'feedback',
+          'qualityIssues',
+          'createdAt'
+        ])
+        && request.resource.data.orderId is string
+        && reviewId == 'rev_' + request.resource.data.orderId + '_' + request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.orderRating is int
+        && request.resource.data.orderRating >= 1
+        && request.resource.data.orderRating <= 5
+        && request.resource.data.deliveryRating is int
+        && request.resource.data.deliveryRating >= 1
+        && request.resource.data.deliveryRating <= 5
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.orderStatus == 'Delivered';
+      allow update, delete: if hasAdminRole(['super_admin', 'store_manager', 'customer_support']);
+    }
+
+    // Order Idempotency Keys: Trusted Admin SDK backend only
+    match /orderIdempotency/{key} {
+      allow read, write: if false;
+    }
+
+    // Payments Collection (Phase 7):
+    // - Customers can read ONLY their own payment records (`resource.data.userId == request.auth.uid`)
+    // - Only trusted backend / order_manager / super_admin operations can create or update payment status, amounts, or refunds
+    match /payments/{paymentId} {
+      allow get, list: if request.auth != null
+        && (resource.data.userId == request.auth.uid
+            || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']));
+      allow create, update: if hasAdminRole(['super_admin', 'order_manager']);
+      allow delete: if false;
+
+      match /refunds/{refundId} {
+        allow get, list: if request.auth != null
+          && (get(/databases/$(database)/documents/payments/$(paymentId)).data.userId == request.auth.uid
+              || hasAdminRole(['super_admin', 'store_manager', 'order_manager', 'customer_support']));
+        allow create, update: if hasAdminRole(['super_admin', 'order_manager']);
+        allow delete: if false;
+      }
+    }
+
+    // Webhook Deduplication & Rate Limits: Trusted server backend only
+    match /webhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /rateLimits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    // Phase 9 Admin Collections:
+    // Admin Users Registry: Super Admin & Store Manager read; Admin SDK / Super Admin manage
+    match /adminUsers/{adminUid} {
+      allow get: if isAdmin() && (request.auth.uid == adminUid || hasAdminRole(['super_admin', 'store_manager']));
+      allow list: if hasAdminRole(['super_admin', 'store_manager']);
+      allow create, update, delete: if hasAdminRole(['super_admin']);
+    }
+
+    // Business Settings: Public read for mobile checkout/fees config; Super Admin & Store Manager write
+    match /businessSettings/{docId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager']);
+    }
+
+    // Inventory Movement History: Immutable audit records (create by authorized inventory roles; never edited/deleted)
+    match /inventoryTransactions/{txId} {
+      allow get, list: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+      allow create: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+      allow update, delete: if false;
+    }
+
+    // Service Areas (PIN codes, delivery fees, estimates): Public read for mobile serviceability; Delivery/Store/Super Admin write
+    match /serviceAreas/{pinCode} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'delivery_manager']);
+    }
+
+    // Immutable Administrator Audit Logs: Super Admin & Store Manager read; append-only by admins
+    match /auditLogs/{logId} {
+      allow get, list: if hasAdminRole(['super_admin', 'store_manager']);
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Announcements & Home Banners: Public read; Super Admin & Store Manager write
+    match /announcements/{annId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager']);
+    }
+
+    // =========================================================================
+    // MEDICINES & HEALTHCARE MODULE COLLECTIONS (Prepared locally — DO NOT deploy without approval)
+    // =========================================================================
+
+    // Healthcare Catalog & Categories: Public read; Inventory/Store/Super Admin write
+    match /medicines/{medicineId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+    }
+
+    match /medicineCategories/{catId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+    }
+
+    // Licensed Partner Pharmacies Registry
+    match /pharmacies/{pharmacyId} {
+      allow get, list: if true;
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager']);
+    }
+
+    // Pharmacist Accounts Registry (Super Admin manages; Pharmacist reads own record)
+    match /pharmacists/{pharmacistUid} {
+      allow get: if hasAdminRole(['super_admin', 'store_manager'])
+        || (isPharmacist() && request.auth.uid == pharmacistUid);
+      allow list: if hasAdminRole(['super_admin', 'store_manager']);
+      allow create, update, delete: if hasAdminRole(['super_admin']);
+    }
+
+    // Medicine Batches (FEFO, Expiry & Recalls): Never writable by customers or delivery partners
+    match /medicineBatches/{batchId} {
+      allow get, list: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']) || isPharmacist();
+      allow create, update, delete: if hasAdminRole(['super_admin', 'store_manager', 'inventory_manager']);
+    }
+
+    // Protected Customer Prescriptions:
+    // - Customer can read/create ONLY their own prescription (`Verification Pending`, non-public ref)
+    // - ONLY authorized pharmacists (`isPharmacist()`) can read/review prescriptions; delivery partners & general admins DENIED
+    match /prescriptions/{prescriptionId} {
+      allow get: if (request.auth != null && resource.data.userId == request.auth.uid)
+        || isPharmacist();
+      allow list: if (request.auth != null && resource.data.userId == request.auth.uid)
+        || isPharmacist();
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly([
+          'prescriptionId',
+          'userId',
+          'fileName',
+          'fileType',
+          'fileSizeBytes',
+          'protectedFixtureRef',
+          'linkedMedicineIds',
+          'status',
+          'submittedAt',
+          'notes',
+          'isDevelopmentFixture',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Verification Pending'
+        && !(request.resource.data.protectedFixtureRef.matches('^https?://.*'));
+      allow update: if isPharmacist();
+      allow delete: if request.auth != null
+        && resource.data.userId == request.auth.uid
+        && resource.data.status == 'Verification Pending';
+    }
+
+    // Immutable Prescription Review Audit Logs: Pharmacist create; Pharmacist & Super Admin read
+    match /prescriptionReviews/{reviewId} {
+      allow get, list: if isPharmacist() || hasAdminRole(['super_admin']);
+      allow create: if isPharmacist();
+      allow update, delete: if false;
+    }
+
+    // Customer Medicine Reminders: Strictly private to owner with field whitelist
+    match /medicineReminders/{reminderId} {
+      allow get, list: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly([
+          'reminderId',
+          'userId',
+          'medicineName',
+          'reminderTime',
+          'frequency',
+          'startDate',
+          'endDate',
+          'notificationsEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.userId == request.auth.uid;
+      allow update: if request.auth != null
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'reminderId',
+          'userId',
+          'medicineName',
+          'reminderTime',
+          'frequency',
+          'startDate',
+          'endDate',
+          'notificationsEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
+    }
+
+    // Default Deny: Block all other collections/documents by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

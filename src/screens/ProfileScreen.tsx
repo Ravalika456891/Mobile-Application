@@ -10,47 +10,310 @@ import {
   Modal,
   TextInput,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import { Icon } from '../components/Icon';
+import { QuantityControl } from '../components/QuantityControl';
+import { RepeatOrderModal } from '../components/RepeatOrderModal';
 import { useApp } from '../context/AppContext';
+import { resolveProductImageSource } from '../utils/imageRegistry';
+import { extractTenDigitPhone } from '../services/authService';
+import {
+  evaluatePinServiceability,
+  formatFullAddressLine,
+  normalizeAddressType,
+} from '../services/addressService';
+import {
+  isCancellableOrderStatus,
+  isCurrentOrderStatus,
+} from '../services/orderBackendService';
+import { formatPaise, toPaise } from '../services/billingService';
+import { HEALTHY_COLLECTIONS, HealthyCollectionId } from '../services/healthyService';
+import { ReminderWindowOption } from '../services/expiryReminderService';
+import {
+  getDietaryPreferencesDB,
+  saveDietaryPreferencesDB,
+  getRecommendationPrefsDB,
+  saveRecommendationPrefsDB,
+  getExpiryReminderPrefDB,
+  saveExpiryReminderPrefDB,
+  upsertKitchenItemDB,
+} from '../services/database';
+import {
+  CANCELLATION_REASONS,
+  RETURN_REASONS,
+  ReturnReason,
+  buildKitchenImportCandidatesFromOrder,
+  evaluateCancellationEligibility,
+  evaluateReturnEligibility,
+  getImportedKitchenOrderIds,
+  isCategoryRestockProhibited,
+  markOrderImportedToKitchen,
+  saveOrderReturnRequestLocal,
+} from '../services/orderOperationsService';
+import { DeliveryAddress, Order } from '../types';
+import { PUBLIC_POLICIES } from '../data/policies';
+import { isBackendConfigured, QuickMartBackendApi } from '../services/apiClient';
 
 export const ProfileScreen: React.FC = () => {
   const {
     currentUser,
-    selectedAddress,
-    setSelectedAddress,
+    customerProfile,
+    addresses,
+    selectedDeliveryAddress,
+    setSelectedDeliveryAddress,
+    openAddressModal,
+    setDefaultDeliveryAddress,
+    deleteDeliveryAddress,
+    ordersList,
+    requestOrderCancellation,
+    reorderFromOrder,
     wishlist,
     products,
     setActiveTab,
+    openPolicy,
+    setSelectedProduct,
+    setSupportInitialTab,
     showToast,
     logout,
     updateProfile,
+    resendVerificationEmail,
+    refreshEmailVerification,
     setAuthScreen,
-    isAdmin,
-    isAdminMode,
-    setIsAdminMode,
     setInitialLoginMode,
+    openCheckoutAuthPrompt,
+    notificationPreferences,
+    togglePromotionalNotifications,
   } = useApp();
 
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [logoutModalVisible, setLogoutModalVisible] = useState(false);
-  const [editName, setEditName] = useState(currentUser?.name || 'Ravalika');
-  const [editMobile, setEditMobile] = useState(currentUser?.mobile || '9876543210');
+  const [prefsModalVisible, setPrefsModalVisible] = useState(false);
+  const [editName, setEditName] = useState(customerProfile?.fullName || currentUser?.name || '');
+  const [editMobile, setEditMobile] = useState(
+    extractTenDigitPhone(customerProfile?.phoneNumber || currentUser?.mobile || '')
+  );
   const [savingProfile, setSavingProfile] = useState(false);
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [ordersTab, setOrdersTab] = useState<'all' | 'current' | 'previous'>('all');
+  const [showSmartToolsDrawer, setShowSmartToolsDrawer] = useState(true);
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(null);
+  const [cancelModalOrder, setCancelModalOrder] = useState<Order | null>(null);
+  const [selectedCancelReason, setSelectedCancelReason] = useState<string>(CANCELLATION_REASONS[0]);
+  const [returnModalOrder, setReturnModalOrder] = useState<Order | null>(null);
+  const [repeatModalOrder, setRepeatModalOrder] = useState<Order | null>(null);
+  const [selectedReturnReason, setSelectedReturnReason] = useState<ReturnReason>(RETURN_REASONS[0]);
+  const [returnNotes, setReturnNotes] = useState<string>('');
+  const [prefDietary, setPrefDietary] = useState<HealthyCollectionId[]>([]);
+  const [prefPersonalization, setPrefPersonalization] = useState(true);
+  const [prefReminderDays, setPrefReminderDays] = useState<ReminderWindowOption>(3);
+  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
-  const savedAddresses = [
-    { id: '1', title: 'Home', address: 'Flat 402, Green Valley Apts, Silicon Boulevard' },
-    { id: '2', title: 'Office', address: 'Floor 7, TechHub Tower, Innovation Way' },
-    { id: '3', title: 'Studio', address: 'Loft 14, Arts District, Maple Street' },
-  ];
+  const customerKey = currentUser?.uid || customerProfile?.uid || String(currentUser?.id || 'guest');
+
+  const handleOpenPreferences = async () => {
+    const [dietary, recPrefs, reminder] = await Promise.all([
+      getDietaryPreferencesDB(customerKey),
+      getRecommendationPrefsDB(customerKey),
+      getExpiryReminderPrefDB(customerKey),
+    ]);
+    setPrefDietary(dietary?.preferredCollections || []);
+    setPrefPersonalization(recPrefs?.personalizationEnabled !== false);
+    setPrefReminderDays(reminder?.windowOption || 3);
+    setPrefsModalVisible(true);
+  };
+
+  const handleToggleDietaryPref = (colId: HealthyCollectionId) => {
+    setPrefDietary((prev) =>
+      prev.includes(colId) ? prev.filter((id) => id !== colId) : [...prev, colId]
+    );
+  };
+
+  const handleSaveShoppingPreferences = async () => {
+    await Promise.all([
+      saveDietaryPreferencesDB({
+        customerId: customerKey,
+        preferredCollections: prefDietary,
+        avoidAllergens: [],
+        updatedAt: new Date().toISOString(),
+      }),
+      saveRecommendationPrefsDB(customerKey, {
+        personalizationEnabled: prefPersonalization,
+      }),
+      saveExpiryReminderPrefDB({
+        customerId: customerKey,
+        windowOption: prefReminderDays,
+        updatedAt: new Date().toISOString(),
+      }),
+    ]);
+    setPrefsModalVisible(false);
+    showToast('Shopping preferences saved');
+  };
+
+  const currentOrders = ordersList.filter((o) =>
+    isCurrentOrderStatus(String(o.orderStatus || o.status))
+  );
+  const previousOrders = ordersList.filter(
+    (o) => !isCurrentOrderStatus(String(o.orderStatus || o.status))
+  );
+  const visibleOrders =
+    ordersTab === 'all'
+      ? ordersList
+      : ordersTab === 'current'
+        ? currentOrders
+        : previousOrders;
+
+  const handleConfirmCancelOrder = (order: Order) => {
+    const elig = evaluateCancellationEligibility(order);
+    if (!elig.eligible) {
+      Alert.alert('Cancellation Unavailable', elig.reason || 'Order cannot be cancelled.');
+      return;
+    }
+    setSelectedCancelReason(CANCELLATION_REASONS[0]);
+    setCancelModalOrder(order);
+  };
+
+  const handleSubmitCancellation = async () => {
+    if (!cancelModalOrder) return;
+    await requestOrderCancellation(cancelModalOrder.id, selectedCancelReason);
+    if (selectedOrderDetail?.id === cancelModalOrder.id) {
+      setSelectedOrderDetail(null);
+    }
+    setCancelModalOrder(null);
+  };
+
+  const handleImportDeliveredToKitchen = async (order: Order) => {
+    const importedIds = await getImportedKitchenOrderIds(customerKey);
+    const prep = buildKitchenImportCandidatesFromOrder(order, importedIds, customerKey);
+    if (!prep.allowed) {
+      Alert.alert('My Kitchen Import', prep.reason || 'Nothing eligible to import.');
+      return;
+    }
+    Alert.alert(
+      'Import Delivered Items to My Kitchen',
+      `Confirm adding ${prep.items.length} delivered item(s) from #${order.orderId || order.id} to My Kitchen inventory?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm Import',
+          onPress: async () => {
+            for (const kit of prep.items) {
+              await upsertKitchenItemDB(customerKey, kit);
+            }
+            await markOrderImportedToKitchen(customerKey, order.orderId || order.id);
+            showToast(`Imported ${prep.items.length} item(s) to My Kitchen`);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSubmitReturnRequest = async () => {
+    if (!returnModalOrder) return;
+    const oid = returnModalOrder.orderId || returnModalOrder.id;
+    await saveOrderReturnRequestLocal(customerKey, {
+      orderId: oid,
+      reason: selectedReturnReason,
+      notes: returnNotes.trim() || undefined,
+      items: (returnModalOrder.items || []).map((ci) => ({
+        productId: ci.product.id,
+        productName: ci.product.name,
+        quantity: ci.quantity,
+        restockProhibited: isCategoryRestockProhibited(String(ci.product.category)),
+      })),
+    });
+    setReturnNotes('');
+    setReturnModalOrder(null);
+    Alert.alert(
+      'Return Request Submitted for Review',
+      `Return request for #${oid} (${selectedReturnReason}) is logged. Support reviews category eligibility before approving any pickup or refund.`
+    );
+  };
+
+  const handleReorder = (order: Order) => {
+    setSelectedOrderDetail(null);
+    setRepeatModalOrder(order);
+  };
+
+  const formatOrderDate = (raw: Date | string) => {
+    const d = raw instanceof Date ? raw : new Date(raw);
+    if (Number.isNaN(d.getTime())) return 'Recent';
+    return d.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
 
   const wishlistProducts = products.filter((p) => wishlist.includes(p.id));
 
   const handleSupport = () => {
     Alert.alert(
       '24x7 Customer Support',
-      'Connecting to MyGroceries Help Desk. An agent is available right away on +91 1800-456-7890.',
+      'Connecting to QuickMart Help Desk. An agent is available right away on +91 1800-456-7890.',
       [{ text: 'Close' }]
+    );
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!currentUser || deletingAccount) return;
+    if (isBackendConfigured()) {
+      if (deletePassword.trim().length < 6) {
+        setDeleteError('Enter your account password (min 6 characters) to confirm.');
+        return;
+      }
+      setDeletingAccount(true);
+      setDeleteError('');
+      try {
+        const res = await QuickMartBackendApi.deleteAccount({
+          password: deletePassword,
+          reason: deleteReason.trim() || undefined,
+        });
+        if (!res.ok) {
+          setDeleteError(res.error || 'Unable to delete account right now.');
+          return;
+        }
+        setDeleteModalVisible(false);
+        setDeletePassword('');
+        setDeleteReason('');
+        await logout();
+        showToast('Your account has been permanently anonymized and signed out.');
+      } finally {
+        setDeletingAccount(false);
+      }
+      return;
+    }
+
+    setDeleteModalVisible(false);
+    setDeletePassword('');
+    setDeleteReason('');
+    await logout();
+    showToast('Local device session cleared. Remote deletion applies when connected to backend.');
+  };
+
+  const handleConfirmDeleteAddress = (addr: DeliveryAddress) => {
+    const label = normalizeAddressType(addr.addressType || addr.type || addr.title);
+    Alert.alert(
+      'Delete Saved Address',
+      `Are you sure you want to delete your ${label} address (${addr.postalCode || addr.pincode})?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteDeliveryAddress(addr.id);
+            } catch (e: any) {
+              Alert.alert('Delete Failed', e?.message || 'Unable to delete address.');
+            }
+          },
+        },
+      ]
     );
   };
 
@@ -76,28 +339,16 @@ export const ProfileScreen: React.FC = () => {
     }
   };
 
-  const confirmLogout = () => {
-    Alert.alert(
-      'Log Out Account',
-      'Are you sure you want to log out of MyGroceries?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log Out',
-          style: 'destructive',
-          onPress: async () => {
-            await logout();
-          },
-        },
-      ]
-    );
-  };
-
-  const displayName = currentUser?.name || 'Ravalika';
-  const displayMobile = currentUser?.mobile
-    ? `+91 ${currentUser.mobile}`
-    : '+91 98765 43210';
-  const displayEmail = `${displayName.toLowerCase().replace(/\s+/g, '')}@mygroceries.in`;
+  const displayName = customerProfile?.fullName || currentUser?.name || 'Guest User';
+  const rawPhone = extractTenDigitPhone(customerProfile?.phoneNumber || currentUser?.mobile || '');
+  const displayMobile = rawPhone ? `+91 ${rawPhone}` : 'No phone added';
+  const displayEmail =
+    customerProfile?.email ||
+    currentUser?.email ||
+    'Not signed in';
+  const isEmailVerified = Boolean(customerProfile?.emailVerified ?? currentUser?.emailVerified);
+  const hasCustomerAccount = Boolean(currentUser?.uid);
+  const supportsEmailVerificationLink = Boolean(customerProfile);
 
   return (
     <ScrollView
@@ -116,25 +367,90 @@ export const ProfileScreen: React.FC = () => {
           />
           <View style={styles.profileMeta}>
             <View style={styles.nameRow}>
-              <Text style={styles.userName}>{displayName}</Text>
-              <View style={styles.vipBadge}>
-                <Icon name="sparkles" size={10} color="#F59E0B" />
-                <Text style={styles.vipText}>VIP CLUB</Text>
-              </View>
+              <Text style={styles.userName} numberOfLines={1}>
+                {displayName}
+              </Text>
+              {hasCustomerAccount && (
+                <View
+                  style={[
+                    styles.vipBadge,
+                    {
+                      backgroundColor: isEmailVerified ? '#ECFDF5' : '#FEF3C7',
+                    },
+                  ]}
+                >
+                  <Icon
+                    name={isEmailVerified ? 'checkmark-circle' : 'alert-circle'}
+                    size={10}
+                    color={isEmailVerified ? '#059669' : '#D97706'}
+                  />
+                  <Text
+                    style={[
+                      styles.vipText,
+                      { color: isEmailVerified ? '#065F46' : '#92400E' },
+                    ]}
+                  >
+                    {isEmailVerified ? 'VERIFIED' : 'UNVERIFIED'}
+                  </Text>
+                </View>
+              )}
             </View>
             <Text style={styles.userEmail}>{displayEmail}</Text>
             <Text style={styles.userPhone}>{displayMobile}</Text>
 
-            <TouchableOpacity
-              style={styles.editProfileBtn}
-              onPress={() => {
-                setEditName(displayName);
-                setEditMobile(currentUser?.mobile || '9876543210');
-                setEditModalVisible(true);
-              }}
-            >
-              <Text style={styles.editProfileText}>Edit Profile</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <TouchableOpacity
+                style={styles.editProfileBtn}
+                onPress={() => {
+                  setEditName(displayName);
+                  setEditMobile(rawPhone);
+                  setEditModalVisible(true);
+                }}
+              >
+                <Text style={styles.editProfileText}>Edit Profile</Text>
+              </TouchableOpacity>
+
+              {supportsEmailVerificationLink && !isEmailVerified && (
+                <>
+                  <TouchableOpacity
+                    style={[
+                      styles.editProfileBtn,
+                      { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' },
+                    ]}
+                    disabled={verifyingEmail}
+                    onPress={async () => {
+                      setVerifyingEmail(true);
+                      const res = await resendVerificationEmail();
+                      setVerifyingEmail(false);
+                      if (!res.success && res.error) {
+                        Alert.alert('Email Verification', res.error);
+                      }
+                    }}
+                  >
+                    <Text style={[styles.editProfileText, { color: '#92400E' }]}>
+                      Send Verify Link
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.editProfileBtn,
+                      { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' },
+                    ]}
+                    disabled={verifyingEmail}
+                    onPress={async () => {
+                      setVerifyingEmail(true);
+                      await refreshEmailVerification();
+                      setVerifyingEmail(false);
+                    }}
+                  >
+                    <Text style={[styles.editProfileText, { color: '#1D4ED8' }]}>
+                      Refresh Status
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
           </View>
         </View>
       ) : (
@@ -143,81 +459,343 @@ export const ProfileScreen: React.FC = () => {
             <Icon name="person" size={32} color="#059669" />
           </View>
           <View style={styles.profileMeta}>
-            <Text style={styles.userName}>Guest User</Text>
-            <Text style={styles.userEmail}>Log in to save addresses & view orders</Text>
-            <TouchableOpacity
-              style={[styles.editProfileBtn, { backgroundColor: '#059669', borderColor: '#059669', marginTop: 8 }]}
-              onPress={() => setAuthScreen('login')}
-            >
-              <Text style={[styles.editProfileText, { color: '#FFFFFF' }]}>Log In / Sign Up</Text>
-            </TouchableOpacity>
+            <Text style={styles.userName}>Guest Customer</Text>
+            <Text style={styles.userEmail}>
+              Log in or create an account to manage delivery addresses, track orders, and earn rewards
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+              <TouchableOpacity
+                style={[
+                  styles.editProfileBtn,
+                  { backgroundColor: '#059669', borderColor: '#059669' },
+                ]}
+                onPress={() => {
+                  setInitialLoginMode('customer');
+                  setAuthScreen('login');
+                }}
+              >
+                <Text style={[styles.editProfileText, { color: '#FFFFFF' }]}>Log In</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.editProfileBtn}
+                onPress={() => setAuthScreen('register')}
+              >
+                <Text style={styles.editProfileText}>Create Account</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       )}
 
-      {/* Admin Hub Direct Launch Banner (shown when user is Admin) */}
-      {isAdmin && (
-        <View style={styles.adminHubBannerCard}>
-          <View style={styles.adminHubBannerLeft}>
-            <View style={styles.adminHubShield}>
-              <Icon name="shield-checkmark" size={24} color="#059669" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={styles.adminRoleRow}>
-                <Text style={styles.adminHubTitle}>Store Administrator</Text>
-                <View style={styles.adminLivePill}>
-                  <Text style={styles.adminLivePillText}>FULL ACCESS</Text>
+      {/* Group 1: Orders & Shopping (Saved Addresses, My Orders, Wishlist) */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="cube" size={16} color="#059669" />
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+            1. Orders &amp; Shopping
+          </Text>
+        </View>
+        <Text style={{ fontSize: 11, color: '#64748B' }}>
+          Simple Shopping. Smarter Living.
+        </Text>
+      </View>
+
+      {/* Saved Addresses (Protected — Authenticated Customers Only) */}
+      <View style={styles.sectionCard}>
+        <View style={styles.sectionHeaderSpread}>
+          <View style={styles.sectionTitleRow}>
+            <Icon name="location-outline" size={18} color="#10B981" />
+            <Text style={styles.sectionTitle}>
+              Saved Addresses ({currentUser ? addresses.length : 0})
+            </Text>
+          </View>
+          {currentUser && (
+            <TouchableOpacity
+              style={styles.addAddrSmallBtn}
+              onPress={() => openAddressModal('add')}
+              activeOpacity={0.8}
+            >
+              <Icon name="add" size={14} color="#059669" />
+              <Text style={styles.addAddrSmallBtnText}>Add New</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {!currentUser ? (
+          <View style={styles.emptyAddressBox}>
+            <Text style={styles.emptyAddressTitle}>Login Required</Text>
+            <Text style={styles.emptyAddressSub}>
+              Please log in or create an account to save and manage personal delivery addresses.
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyAddBtn}
+              onPress={() => openCheckoutAuthPrompt('protected_feature', 'Please log in or create an account to manage delivery addresses. Your cart items will be saved.')}
+              activeOpacity={0.85}
+            >
+              <Icon name="lock-closed-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.emptyAddBtnText}>Login / Create Account</Text>
+            </TouchableOpacity>
+          </View>
+        ) : addresses.length === 0 ? (
+          <View style={styles.emptyAddressBox}>
+            <Text style={styles.emptyAddressTitle}>No saved addresses</Text>
+            <Text style={styles.emptyAddressSub}>
+              Add your Home, Work or Other delivery address for fast checkout.
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyAddBtn}
+              onPress={() => openAddressModal('add')}
+              activeOpacity={0.85}
+            >
+              <Icon name="location" size={14} color="#FFFFFF" />
+              <Text style={styles.emptyAddBtnText}>+ Add Delivery Address</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          addresses.map((addr) => {
+            const addrText = formatFullAddressLine(addr) || addr.address;
+            const isSelected = selectedDeliveryAddress?.id === addr.id;
+            const typeLabel = normalizeAddressType(
+              addr.addressType || addr.type || addr.title
+            );
+            const pinEval = evaluatePinServiceability(addr.postalCode || addr.pincode);
+
+            return (
+              <View
+                key={addr.id}
+                style={[styles.addressItem, isSelected && styles.addressItemSelected]}
+              >
+                <TouchableOpacity
+                  style={styles.addressLeft}
+                  onPress={() => setSelectedDeliveryAddress(addr)}
+                  activeOpacity={0.8}
+                >
+                  <View
+                    style={[styles.radioDot, isSelected && styles.radioDotSelected]}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.addrBadgeRow}>
+                      <Text style={styles.addressTitle} numberOfLines={1}>
+                        {addr.customerName || addr.name}
+                      </Text>
+                      <View style={styles.addrTypeBadge}>
+                        <Text style={styles.addrTypeBadgeText}>
+                          {typeLabel.toUpperCase()}
+                        </Text>
+                      </View>
+                      {addr.isDefault && (
+                        <View style={styles.defaultBadge}>
+                          <Text style={styles.defaultBadgeText}>DEFAULT</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.addressDetail} numberOfLines={2}>
+                      {addrText}
+                    </Text>
+                    <Text style={styles.addressPhoneLine}>
+                      📞 {addr.phoneNumber || addr.phone} •{' '}
+                      <Text
+                        style={{
+                          color: pinEval.isServiceable ? '#059669' : '#DC2626',
+                          fontWeight: '700',
+                        }}
+                      >
+                        {pinEval.isServiceable
+                          ? 'Serviceable (Sample)'
+                          : 'Unsupported PIN'}
+                      </Text>
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={styles.addrActionRow}>
+                  {!addr.isDefault && (
+                    <TouchableOpacity
+                      style={styles.addrActionChip}
+                      onPress={() => setDefaultDeliveryAddress(addr.id)}
+                    >
+                      <Text style={styles.addrActionChipText}>Set Default</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={styles.addrActionChip}
+                    onPress={() => openAddressModal('list', addr)}
+                  >
+                    <Text style={styles.addrActionChipText}>Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.addrActionChip, styles.addrDeleteChip]}
+                    onPress={() => handleConfirmDeleteAddress(addr)}
+                  >
+                    <Text style={styles.addrDeleteChipText}>Delete</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-              <Text style={styles.adminHubDesc}>Manage catalog items, live stock, prices & active orders</Text>
-            </View>
+            );
+          })
+        )}
+      </View>
+
+      {/* Order History (Protected — Authenticated Customers Only) */}
+      <View style={styles.sectionCard}>
+        <View style={styles.sectionHeaderSpread}>
+          <View style={styles.sectionTitleRow}>
+            <Icon name="cube" size={18} color="#059669" />
+            <Text style={styles.sectionTitle}>
+              Order History ({currentUser ? ordersList.length : 0})
+            </Text>
           </View>
+        </View>
+
+        {!currentUser ? (
+          <View style={styles.emptyAddressBox}>
+            <Text style={styles.emptyAddressTitle}>Login Required</Text>
+            <Text style={styles.emptyAddressSub}>
+              Order history and past purchases are only accessible after logging in.
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyAddBtn}
+              onPress={() =>
+                openCheckoutAuthPrompt(
+                  'protected_feature',
+                  'Please log in or create an account to view your order history.'
+                )
+              }
+              activeOpacity={0.85}
+            >
+              <Icon name="lock-closed-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.emptyAddBtnText}>Login to View Orders</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            <View style={styles.orderTabsRow}>
           <TouchableOpacity
-            style={styles.adminHubLaunchBtn}
-            onPress={() => setIsAdminMode(true)}
-            activeOpacity={0.8}
+            style={[styles.orderTabBtn, ordersTab === 'all' && styles.orderTabBtnActive]}
+            onPress={() => setOrdersTab('all')}
           >
-            <Icon name="speedometer-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.adminHubLaunchText}>Open Admin Hub 🛡️</Text>
+            <Text
+              style={[
+                styles.orderTabText,
+                ordersTab === 'all' && styles.orderTabTextActive,
+              ]}
+            >
+              All ({ordersList.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.orderTabBtn, ordersTab === 'current' && styles.orderTabBtnActive]}
+            onPress={() => setOrdersTab('current')}
+          >
+            <Text
+              style={[
+                styles.orderTabText,
+                ordersTab === 'current' && styles.orderTabTextActive,
+              ]}
+            >
+              Current ({currentOrders.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.orderTabBtn, ordersTab === 'previous' && styles.orderTabBtnActive]}
+            onPress={() => setOrdersTab('previous')}
+          >
+            <Text
+              style={[
+                styles.orderTabText,
+                ordersTab === 'previous' && styles.orderTabTextActive,
+              ]}
+            >
+              Previous ({previousOrders.length})
+            </Text>
           </TouchableOpacity>
         </View>
-      )}
 
-      {/* Saved Addresses */}
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionTitleRow}>
-          <Icon name="location-outline" size={18} color="#10B981" />
-          <Text style={styles.sectionTitle}>Saved Addresses</Text>
-        </View>
+        {visibleOrders.length === 0 ? (
+          <Text style={styles.emptyWishlistText}>
+            {ordersTab === 'all'
+              ? 'No orders placed yet.'
+              : ordersTab === 'current'
+                ? 'No active orders right now.'
+                : 'No previous orders yet.'}
+          </Text>
+        ) : (
+          visibleOrders.map((ord) => {
+            const statusText = String(ord.orderStatus || ord.status);
+            const cancellable = isCancellableOrderStatus(statusText);
+            const itemCount = ord.items.reduce((sum, i) => sum + i.quantity, 0);
+            const firstItems = ord.items
+              .slice(0, 2)
+              .map((i) => `${i.product.name} ×${i.quantity}`)
+              .join(', ');
 
-        {savedAddresses.map((addr) => {
-          const isSelected = selectedAddress === addr.address;
-          return (
-            <TouchableOpacity
-              key={addr.id}
-              style={[styles.addressItem, isSelected && styles.addressItemSelected]}
-              onPress={() => {
-                setSelectedAddress(addr.address);
-                showToast(`Switched delivery address to ${addr.title}`);
-              }}
-            >
-              <View style={styles.addressLeft}>
-                <View
-                  style={[
-                    styles.radioDot,
-                    isSelected && styles.radioDotSelected,
-                  ]}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.addressTitle}>{addr.title}</Text>
-                  <Text style={styles.addressDetail} numberOfLines={1}>
-                    {addr.address}
+            return (
+              <View key={ord.id} style={styles.orderCard}>
+                <View style={styles.orderCardTop}>
+                  <View>
+                    <Text style={styles.orderIdText}>#{ord.orderId || ord.id}</Text>
+                    <Text style={styles.orderDateText}>
+                      {formatOrderDate(ord.createdAt)} • {ord.paymentMethod} •{' '}
+                      {ord.refundStatus ? `Refund: ${ord.refundStatus}` : ord.paymentStatus || 'Pending'}
+                    </Text>
+                    {ord.transactionReference ? (
+                      <Text style={styles.orderDateText}>
+                        Ref: {ord.transactionReference}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View
+                    style={[
+                      styles.orderStatusPill,
+                      statusText === 'Cancelled'
+                        ? styles.orderStatusCancelled
+                        : statusText === 'Delivered' || statusText === 'DELIVERED'
+                          ? styles.orderStatusDelivered
+                          : styles.orderStatusActive,
+                    ]}
+                  >
+                    <Text style={styles.orderStatusText}>{statusText}</Text>
+                  </View>
+                </View>
+
+                <Text style={styles.orderItemsSummary} numberOfLines={2}>
+                  {itemCount} item{itemCount === 1 ? '' : 's'}: {firstItems}
+                  {ord.items.length > 2 ? ` +${ord.items.length - 2} more` : ''}
+                </Text>
+
+                <View style={styles.orderBottomRow}>
+                  <Text style={styles.orderTotalText}>
+                    {formatPaise(toPaise(ord.totalAmount ?? ord.total))}
                   </Text>
+                  <View style={styles.orderActionsWrap}>
+                    <TouchableOpacity
+                      style={styles.addrActionChip}
+                      onPress={() => setSelectedOrderDetail(ord)}
+                    >
+                      <Text style={styles.addrActionChipText}>Details</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.reorderChip}
+                      onPress={() => handleReorder(ord)}
+                    >
+                      <Text style={styles.reorderChipText}>Reorder</Text>
+                    </TouchableOpacity>
+                    {cancellable && !ord.cancellationRequested && (
+                      <TouchableOpacity
+                        style={[styles.addrActionChip, styles.addrDeleteChip]}
+                        onPress={() => handleConfirmCancelOrder(ord)}
+                      >
+                        <Text style={styles.addrDeleteChipText}>Cancel</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               </View>
-            </TouchableOpacity>
-          );
-        })}
+            );
+          })
+        )}
+          </>
+        )}
       </View>
 
       {/* Saved Favorites */}
@@ -243,21 +821,298 @@ export const ProfileScreen: React.FC = () => {
               <TouchableOpacity
                 key={p.id}
                 style={styles.wishItemCard}
-                onPress={() => setActiveTab('home')}
+                onPress={() => setSelectedProduct(p)}
               >
-                <Image source={{ uri: p.image }} style={styles.wishItemImg} />
+                <Image
+                  source={resolveProductImageSource(p.image)}
+                  style={styles.wishItemImg}
+                />
                 <Text style={styles.wishItemName} numberOfLines={1}>
                   {p.name}
                 </Text>
                 <Text style={styles.wishItemPrice}>₹{p.price}</Text>
+                <View style={{ marginTop: 6 }}>
+                  <QuantityControl product={p} size="sm" />
+                </View>
               </TouchableOpacity>
             ))}
           </ScrollView>
         )}
       </View>
 
-      {/* Quick Menu Options */}
+      {/* Group 2: Smart Shopping Tools (Consolidated Intelligent Living Modules) */}
       <View style={styles.sectionCard}>
+        <TouchableOpacity
+          style={styles.sectionHeaderSpread}
+          onPress={() => setShowSmartToolsDrawer((v) => !v)}
+          activeOpacity={0.8}
+        >
+          <View style={styles.sectionTitleRow}>
+            <Icon name="sparkles" size={18} color="#059669" />
+            <View>
+              <Text style={styles.sectionTitle}>2. Smart Shopping Tools</Text>
+              <Text style={{ fontSize: 10.5, color: '#64748B' }}>
+                Budget &amp; Plan, Lists, Meals, My Kitchen, Spending &amp; Alerts
+              </Text>
+            </View>
+          </View>
+          <Icon
+            name={showSmartToolsDrawer ? 'chevron-down' : 'chevron-forward'}
+            size={17}
+            color="#059669"
+          />
+        </TouchableOpacity>
+        {showSmartToolsDrawer && (
+          <View style={{ gap: 8, marginTop: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('budget')}
+                activeOpacity={0.8}
+              >
+                <Icon name="card-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>Smart Budget &amp; Plan</Text>
+                <Text style={{ fontSize: 10.5, color: '#047857' }}>Daily, weekly &amp; monthly</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('voice-scan')}
+                activeOpacity={0.8}
+              >
+                <Icon name="clipboard-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>Smart Shopping Lists</Text>
+                <Text style={{ fontSize: 10.5, color: '#64748B' }}>Scan, voice &amp; checklists</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('recommended-meals')}
+                activeOpacity={0.8}
+              >
+                <Icon name="fast-food-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>Recipes &amp; Meal Planner</Text>
+                <Text style={{ fontSize: 10.5, color: '#64748B' }}>Meals &amp; weekly planner</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('kitchen')}
+                activeOpacity={0.8}
+              >
+                <Icon name="home-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>My Kitchen</Text>
+                <Text style={{ fontSize: 10.5, color: '#047857' }}>Inventory, low stock &amp; expiry</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('buy-again')}
+                activeOpacity={0.8}
+              >
+                <Icon name="refresh" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>Buy Again</Text>
+                <Text style={{ fontSize: 10.5, color: '#047857' }}>Reorder &amp; predictions</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('spending-savings')}
+                activeOpacity={0.8}
+              >
+                <Icon name="sparkles" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>My Spending &amp; Savings</Text>
+                <Text style={{ fontSize: 10.5, color: '#64748B' }}>Daily, weekly &amp; monthly</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('my-alerts')}
+                activeOpacity={0.8}
+              >
+                <Icon name="notifications-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>My Alerts</Text>
+                <Text style={{ fontSize: 10.5, color: '#64748B' }}>Price drops &amp; reminders</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 12, padding: 11, gap: 3 }}
+                onPress={() => setActiveTab('offers-for-you')}
+                activeOpacity={0.8}
+              >
+                <Icon name="ticket-outline" size={18} color="#059669" />
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>Offers for You</Text>
+                <Text style={{ fontSize: 10.5, color: '#047857' }}>Deals &amp; coupons</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0',
+                borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10,
+              }}
+              onPress={() => setActiveTab('healthy')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Icon name="leaf" size={18} color="#059669" />
+                <View>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>Healthy Shopping</Text>
+                  <Text style={{ fontSize: 10.5, color: '#64748B' }}>Verified nutrition &amp; dietary tags</Text>
+                </View>
+              </View>
+              <Icon name="chevron-forward" size={16} color="#64748B" />
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {/* Group 3: Family & Benefits (Consolidated Family Hub, Subscriptions & Rewards Hub) */}
+      <View style={styles.sectionCard}>
+        <View style={styles.sectionTitleRow}>
+          <Icon name="gift" size={18} color="#059669" />
+          <Text style={styles.sectionTitle}>3. Family &amp; Benefits</Text>
+        </View>
+        <View style={{ gap: 8, marginTop: 10 }}>
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0',
+              borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11,
+            }}
+            onPress={() => setActiveTab('family-hub')}
+            activeOpacity={0.85}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="person" size={19} color="#059669" />
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#065F46' }}>Family Shopping</Text>
+                <Text style={{ fontSize: 10.5, color: '#047857' }}>Shared lists, household members &amp; family cart</Text>
+              </View>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#059669" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0',
+              borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11,
+            }}
+            onPress={() => setActiveTab('subscriptions')}
+            activeOpacity={0.85}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="alarm-outline" size={19} color="#059669" />
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>Grocery Subscriptions</Text>
+                <Text style={{ fontSize: 10.5, color: '#64748B' }}>Recurring daily &amp; weekly schedules</Text>
+              </View>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#64748B" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              backgroundColor: '#065F46', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11,
+            }}
+            onPress={() =>
+              currentUser
+                ? setActiveTab('rewards-hub')
+                : openCheckoutAuthPrompt(
+                    'protected_feature',
+                    'Please log in or create an account to view Rewards & Benefits.'
+                  )
+            }
+            activeOpacity={0.85}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="star" size={19} color="#FDE047" />
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>Rewards &amp; Benefits</Text>
+                <Text style={{ fontSize: 10.5, color: '#D1FAE5' }}>QuickMart Rewards, Refer &amp; Earn &amp; Plus Membership</Text>
+              </View>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Group 4: Settings & Assistance */}
+      <View style={styles.sectionCard}>
+        <View style={[styles.sectionTitleRow, { marginBottom: 6 }]}>
+          <Icon name="shield-checkmark-outline" size={18} color="#059669" />
+          <Text style={styles.sectionTitle}>4. Settings &amp; Assistance</Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={handleOpenPreferences}
+        >
+          <View style={styles.menuLeft}>
+            <Icon name="sparkles" size={18} color="#059669" />
+            <Text style={[styles.menuText, { color: '#065F46', fontWeight: '700' }]}>
+              Shopping Preferences
+            </Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color="#059669" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => setActiveTab('smart-assistant')}
+        >
+          <View style={styles.menuLeft}>
+            <Icon name="bot" size={18} color="#059669" />
+            <Text style={styles.menuText}>Smart Shopping Assistant</Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => {
+            setSupportInitialTab('chat');
+            setActiveTab('support-assistant');
+          }}
+        >
+          <View style={styles.menuLeft}>
+            <Icon name="help-buoy" size={18} color="#059669" />
+            <Text style={[styles.menuText, { color: '#065F46', fontWeight: '700' }]}>
+              Help &amp; Support (FAQ, Returns, Care)
+            </Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => {
+            setSupportInitialTab('product_request');
+            setActiveTab('support-assistant');
+          }}
+        >
+          <View style={styles.menuLeft}>
+            <Icon name="add" size={18} color="#059669" />
+            <Text style={styles.menuText}>Request a Missing Product</Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => {
+            setSupportInitialTab('feedback');
+            setActiveTab('support-assistant');
+          }}
+        >
+          <View style={styles.menuLeft}>
+            <Icon name="star" size={18} color="#F59E0B" />
+            <Text style={styles.menuText}>Share App &amp; Service Feedback</Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+        </TouchableOpacity>
+
         <TouchableOpacity style={styles.menuRow} onPress={handleSupport}>
           <View style={styles.menuLeft}>
             <Icon name="headset-outline" size={18} color="#3B82F6" />
@@ -268,7 +1123,14 @@ export const ProfileScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.menuRow}
-          onPress={() => setActiveTab('tracking')}
+          onPress={() =>
+            currentUser
+              ? setActiveTab('tracking')
+              : openCheckoutAuthPrompt(
+                  'protected_feature',
+                  'Please log in or create an account to track your orders.'
+                )
+          }
         >
           <View style={styles.menuLeft}>
             <Icon name="bicycle" size={18} color="#10B981" />
@@ -279,49 +1141,53 @@ export const ProfileScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.menuRow}
-          onPress={() => showToast('App notifications enabled')}
-        >
-          <View style={styles.menuLeft}>
-            <Icon name="notifications-outline" size={18} color="#F59E0B" />
-            <Text style={styles.menuText}>Real-Time Push Alerts</Text>
-          </View>
-          <Icon name="chevron-forward" size={16} color="#9CA3AF" />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.menuRow}
-          onPress={() => showToast('Security & encryption active')}
+          onPress={() => openPolicy('privacy-policy')}
         >
           <View style={styles.menuLeft}>
             <Icon name="shield-checkmark-outline" size={18} color="#8B5CF6" />
-            <Text style={styles.menuText}>Payment Safety & Privacy</Text>
+            <Text style={styles.menuText}>Payment Safety &amp; Privacy</Text>
           </View>
           <Icon name="chevron-forward" size={16} color="#9CA3AF" />
         </TouchableOpacity>
 
-        {/* Store Manager / Admin Portal row */}
-        <TouchableOpacity
-          style={[styles.menuRow, { borderTopWidth: 1, borderTopColor: '#F3F4F6' }]}
-          onPress={() => {
-            if (isAdmin) {
-              setIsAdminMode(true);
-            } else {
-              setInitialLoginMode('admin');
-              setAuthScreen('login');
-            }
-          }}
-          activeOpacity={0.7}
-        >
-          <View style={styles.menuLeft}>
-            <Icon name="shield-checkmark-outline" size={18} color="#059669" />
-            <Text style={[styles.menuText, { color: '#059669', fontWeight: '700' }]}>
-              {isAdmin ? 'Store Admin Hub' : 'Store Manager / Admin Portal'}
-            </Text>
-          </View>
-          <View style={styles.adminTagBadge}>
-            <Text style={styles.adminTagText}>{isAdmin ? 'MANAGE' : 'PORTAL'}</Text>
-          </View>
-        </TouchableOpacity>
+        {currentUser && (
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => {
+              setDeleteError('');
+              setDeletePassword('');
+              setDeleteReason('');
+              setDeleteModalVisible(true);
+            }}
+          >
+            <View style={styles.menuLeft}>
+              <Icon name="trash-outline" size={18} color="#DC2626" />
+              <Text style={[styles.menuText, { color: '#DC2626' }]}>Delete Account</Text>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#DC2626" />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Legal & Policies Card (Publicly Accessible) */}
+      <View style={styles.sectionCard}>
+        <View style={[styles.sectionTitleRow, { marginBottom: 6 }]}>
+          <Icon name="document-text-outline" size={18} color="#059669" />
+          <Text style={styles.sectionTitle}>Legal &amp; Policies</Text>
+        </View>
+        {PUBLIC_POLICIES.map((pol) => (
+          <TouchableOpacity
+            key={pol.slug}
+            style={styles.menuRow}
+            onPress={() => openPolicy(pol.slug)}
+          >
+            <View style={styles.menuLeft}>
+              <Icon name="document-text-outline" size={17} color="#059669" />
+              <Text style={styles.menuText}>{pol.shortTitle}</Text>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+          </TouchableOpacity>
+        ))}
       </View>
 
       {/* Prominent Log Out Button (or Log In button if guest) */}
@@ -346,9 +1212,9 @@ export const ProfileScreen: React.FC = () => {
       )}
 
       <View style={styles.footerInfo}>
-        <Text style={styles.footerBrand}>⚡ MyGroceries Native v1.0.0</Text>
+        <Text style={styles.footerBrand}>⚡ QuickMart v1.0.0</Text>
         <Text style={styles.footerDesc}>
-          Direct Native Android App • Superfast 10-Minute Delivery (₹ INR)
+          QuickMart • Fast Grocery & Essentials Delivery (₹ INR)
         </Text>
       </View>
 
@@ -364,9 +1230,9 @@ export const ProfileScreen: React.FC = () => {
             <View style={styles.logoutIconCircle}>
               <Icon name="log-out-outline" size={30} color="#DC2626" />
             </View>
-            <Text style={styles.logoutModalTitle}>Log Out of MyGroceries?</Text>
+            <Text style={styles.logoutModalTitle}>Log Out of QuickMart?</Text>
             <Text style={styles.logoutModalDesc}>
-              Are you sure you want to log out, {displayName}? You can sign back in anytime with your mobile number.
+              Are you sure you want to log out, {displayName}? Private cached addresses will be cleared from this device.
             </Text>
 
             <View style={styles.logoutModalActions}>
@@ -390,6 +1256,248 @@ export const ProfileScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+
+      {/* Self-Service Delete Account Modal */}
+      <Modal
+        visible={deleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !deletingAccount && setDeleteModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: '#DC2626' }]}>Delete Account</Text>
+              <TouchableOpacity
+                onPress={() => !deletingAccount && setDeleteModalVisible(false)}
+              >
+                <Icon name="close" size={22} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={{ fontSize: 12.5, color: '#475569', lineHeight: 18, marginBottom: 12 }}>
+              This permanently removes your saved addresses, carts, kitchen items, and personal
+              identifiers. Order/payment accounting records are anonymized. Active ongoing orders
+              must be completed or cancelled before deletion.
+            </Text>
+
+            {deleteError ? (
+              <Text style={{ fontSize: 12, color: '#DC2626', fontWeight: '600', marginBottom: 8 }}>
+                {deleteError}
+              </Text>
+            ) : null}
+
+            {isBackendConfigured() && (
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Confirm Password *</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  value={deletePassword}
+                  onChangeText={setDeletePassword}
+                  placeholder="Enter your password"
+                  secureTextEntry
+                  editable={!deletingAccount}
+                />
+              </View>
+            )}
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Reason (Optional)</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={deleteReason}
+                onChangeText={setDeleteReason}
+                placeholder="Optional feedback"
+                maxLength={200}
+                editable={!deletingAccount}
+              />
+            </View>
+
+            <View style={styles.logoutModalActions}>
+              <TouchableOpacity
+                style={styles.cancelLogoutBtn}
+                onPress={() => setDeleteModalVisible(false)}
+                disabled={deletingAccount}
+              >
+                <Text style={styles.cancelLogoutText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.confirmLogoutBtn}
+                onPress={handleDeleteAccount}
+                disabled={deletingAccount}
+              >
+                {deletingAccount ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.confirmLogoutText}>Delete Account</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Order Details Modal (Task 10) */}
+      <Modal
+        visible={Boolean(selectedOrderDetail)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedOrderDetail(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {selectedOrderDetail && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <View>
+                  <Text style={styles.modalTitle}>
+                    Order #{selectedOrderDetail.orderId || selectedOrderDetail.id}
+                  </Text>
+                  <Text style={styles.orderDateText}>
+                    {formatOrderDate(selectedOrderDetail.createdAt)} •{' '}
+                    {selectedOrderDetail.orderStatus || selectedOrderDetail.status}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => setSelectedOrderDetail(null)}>
+                  <Icon name="close" size={22} color="#6B7280" />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+                <Text style={styles.detailSubHead}>Delivery Address</Text>
+                <Text style={styles.detailText}>
+                  {selectedOrderDetail.deliveryAddress || 'Address snapshot saved'}
+                </Text>
+
+                {selectedOrderDetail.deliveryInstructions ? (
+                  <>
+                    <Text style={styles.detailSubHead}>Instructions</Text>
+                    <Text style={styles.detailText}>
+                      {selectedOrderDetail.deliveryInstructions}
+                    </Text>
+                  </>
+                ) : null}
+
+                <Text style={styles.detailSubHead}>Ordered Products</Text>
+                {(selectedOrderDetail.itemSnapshots &&
+                  selectedOrderDetail.itemSnapshots.length > 0
+                  ? selectedOrderDetail.itemSnapshots
+                  : selectedOrderDetail.items.map((it) => ({
+                    productId: it.product.id,
+                    productName: it.product.name,
+                    unit: it.product.weightOrSize || '1 unit',
+                    quantity: it.quantity,
+                    unitPrice: it.selectedVariant ? it.selectedVariant.price : it.product.price,
+                    lineTotal:
+                      (it.selectedVariant ? it.selectedVariant.price : it.product.price) *
+                      it.quantity,
+                  }))
+                ).map((snap, i) => (
+                  <View key={`${snap.productId}-${i}`} style={styles.detailItemRow}>
+                    <Text style={styles.detailItemName} numberOfLines={1}>
+                      {snap.productName} ({snap.unit}) × {snap.quantity}
+                    </Text>
+                    <Text style={styles.detailItemPrice}>
+                      {formatPaise(toPaise(snap.lineTotal))}
+                    </Text>
+                  </View>
+                ))}
+
+                <View style={styles.detailBillBox}>
+                  <View style={styles.detailItemRow}>
+                    <Text style={styles.detailText}>Subtotal</Text>
+                    <Text style={styles.detailText}>
+                      {formatPaise(toPaise(selectedOrderDetail.subtotal))}
+                    </Text>
+                  </View>
+                  {selectedOrderDetail.discount > 0 && (
+                    <View style={styles.detailItemRow}>
+                      <Text style={[styles.detailText, { color: '#059669' }]}>Discount</Text>
+                      <Text style={[styles.detailText, { color: '#059669' }]}>
+                        -{formatPaise(toPaise(selectedOrderDetail.discount))}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.detailItemRow}>
+                    <Text style={styles.detailText}>Delivery + Handling + Tax</Text>
+                    <Text style={styles.detailText}>
+                      {formatPaise(
+                        toPaise(selectedOrderDetail.deliveryFee || 0) +
+                        toPaise(selectedOrderDetail.handlingFee || 0) +
+                        toPaise(selectedOrderDetail.tax || 0)
+                      )}
+                    </Text>
+                  </View>
+                  <View style={styles.detailItemRow}>
+                    <Text style={styles.orderTotalText}>Total Payable</Text>
+                    <Text style={styles.orderTotalText}>
+                      {formatPaise(toPaise(selectedOrderDetail.totalAmount ?? selectedOrderDetail.total))}
+                    </Text>
+                  </View>
+                  <Text style={styles.orderDateText}>
+                    Payment Method: {selectedOrderDetail.paymentMethod}
+                  </Text>
+                  <Text style={styles.orderDateText}>
+                    Payment Status: {selectedOrderDetail.paymentStatus || 'Pending'}
+                    {selectedOrderDetail.refundStatus ? ` • Refund: ${selectedOrderDetail.refundStatus}` : ''}
+                  </Text>
+                  <Text style={styles.orderDateText}>
+                    Payment Date: {formatOrderDate(selectedOrderDetail.paymentCompletedAt || selectedOrderDetail.createdAt)}
+                  </Text>
+                  <Text style={styles.orderDateText}>
+                    Transaction Ref: {selectedOrderDetail.transactionReference || selectedOrderDetail.gatewayOrderId || 'COD / Pending'}
+                  </Text>
+                  <Text style={[styles.orderDateText, { marginTop: 2, fontSize: 10.5, color: '#64748B' }]}>
+                    Privacy Protected: Only masked gateway reference stored (no card/CVV/UPI PIN).
+                  </Text>
+                </View>
+              </ScrollView>
+
+              <View style={[styles.detailFooterRow, { flexWrap: 'wrap' }]}>
+                <TouchableOpacity
+                  style={styles.detailReorderBtn}
+                  onPress={() => handleReorder(selectedOrderDetail)}
+                >
+                  <Text style={styles.detailReorderBtnText}>Reorder Items</Text>
+                </TouchableOpacity>
+                {evaluateReturnEligibility(selectedOrderDetail).eligible && (
+                  <>
+                    <TouchableOpacity
+                      style={[styles.detailReorderBtn, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#059669' }]}
+                      onPress={() => handleImportDeliveredToKitchen(selectedOrderDetail)}
+                    >
+                      <Text style={[styles.detailReorderBtnText, { color: '#065F46' }]}>
+                        Import to Kitchen
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.detailCancelBtn}
+                      onPress={() => {
+                        setSelectedReturnReason(RETURN_REASONS[0]);
+                        setReturnNotes('');
+                        setReturnModalOrder(selectedOrderDetail);
+                      }}
+                    >
+                      <Text style={styles.detailCancelBtnText}>Request Return</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+                {isCancellableOrderStatus(
+                  String(selectedOrderDetail.orderStatus || selectedOrderDetail.status)
+                ) &&
+                  !selectedOrderDetail.cancellationRequested && (
+                    <TouchableOpacity
+                      style={styles.detailCancelBtn}
+                      onPress={() => handleConfirmCancelOrder(selectedOrderDetail)}
+                    >
+                      <Text style={styles.detailCancelBtnText}>Cancel</Text>
+                    </TouchableOpacity>
+                  )}
+              </View>
+            </View>
+          )}
         </View>
       </Modal>
 
@@ -445,6 +1553,234 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
+
+      {/* Shopping Preferences Modal */}
+      <Modal
+        visible={prefsModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPrefsModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Shopping Preferences</Text>
+              <TouchableOpacity onPress={() => setPrefsModalVisible(false)}>
+                <Icon name="close" size={22} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+              <Text style={[styles.inputLabel, { marginBottom: 6 }]}>Preferred Dietary Collections</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+                {HEALTHY_COLLECTIONS.slice(0, 8).map((col) => {
+                  const selected = prefDietary.includes(col.id);
+                  return (
+                    <TouchableOpacity
+                      key={col.id}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        backgroundColor: selected ? '#059669' : '#F1F5F9',
+                        borderWidth: 1,
+                        borderColor: selected ? '#059669' : '#E2E8F0',
+                      }}
+                      onPress={() => handleToggleDietaryPref(col.id)}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: selected ? '#FFFFFF' : '#334155' }}>
+                        {col.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>Personalized Offers &amp; Predictions</Text>
+                  <Text style={{ fontSize: 11, color: '#64748B' }}>Show order-history based offers and restock suggestions</Text>
+                </View>
+                <Switch
+                  value={prefPersonalization}
+                  onValueChange={setPrefPersonalization}
+                  trackColor={{ false: '#CBD5E1', true: '#A7F3D0' }}
+                  thumbColor={prefPersonalization ? '#059669' : '#94A3B8'}
+                />
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>Promotional Alerts</Text>
+                  <Text style={{ fontSize: 11, color: '#64748B' }}>Local notification preferences for offers &amp; deals</Text>
+                </View>
+                <Switch
+                  value={notificationPreferences.promotionalOffers}
+                  onValueChange={togglePromotionalNotifications}
+                  trackColor={{ false: '#CBD5E1', true: '#A7F3D0' }}
+                  thumbColor={notificationPreferences.promotionalOffers ? '#059669' : '#94A3B8'}
+                />
+              </View>
+
+              <View style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                <Text style={[styles.inputLabel, { marginBottom: 6 }]}>Kitchen Expiry Reminder Window</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {([3, 7, 15, 30] as ReminderWindowOption[]).map((days) => {
+                    const active = prefReminderDays === days;
+                    return (
+                      <TouchableOpacity
+                        key={String(days)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 10,
+                          backgroundColor: active ? '#059669' : '#F1F5F9',
+                          borderWidth: 1,
+                          borderColor: active ? '#059669' : '#E2E8F0',
+                        }}
+                        onPress={() => setPrefReminderDays(days)}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: active ? '#FFFFFF' : '#334155' }}>
+                          {days}d
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[styles.saveProfileBtn, { marginTop: 12 }]}
+              onPress={handleSaveShoppingPreferences}
+            >
+              <Text style={styles.saveProfileBtnText}>Save Preferences</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Cancellation Reason Modal */}
+      <Modal
+        visible={Boolean(cancelModalOrder)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCancelModalOrder(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {cancelModalOrder && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>
+                  Cancel Order #{cancelModalOrder.orderId || cancelModalOrder.id}
+                </Text>
+                <TouchableOpacity onPress={() => setCancelModalOrder(null)}>
+                  <Icon name="close" size={22} color="#6B7280" />
+                </TouchableOpacity>
+              </View>
+              <Text style={{ fontSize: 11.5, color: '#475569', marginBottom: 10 }}>
+                {evaluateCancellationEligibility(cancelModalOrder).policyNote}
+              </Text>
+              <View style={{ gap: 6, marginBottom: 12 }}>
+                {CANCELLATION_REASONS.map((r) => {
+                  const active = selectedCancelReason === r;
+                  return (
+                    <TouchableOpacity
+                      key={r}
+                      style={{
+                        padding: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: active ? '#059669' : '#E2E8F0',
+                        backgroundColor: active ? '#ECFDF5' : '#FFFFFF',
+                      }}
+                      onPress={() => setSelectedCancelReason(r)}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: active ? '800' : '600', color: '#0F172A' }}>
+                        {r}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <TouchableOpacity
+                style={[styles.confirmLogoutBtn, { width: '100%', paddingVertical: 12, alignItems: 'center' }]}
+                onPress={handleSubmitCancellation}
+              >
+                <Text style={styles.confirmLogoutText}>Submit Cancellation Request</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      {/* Item-Level Return Request Modal */}
+      <Modal
+        visible={Boolean(returnModalOrder)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReturnModalOrder(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {returnModalOrder && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>
+                  Request Return #{returnModalOrder.orderId || returnModalOrder.id}
+                </Text>
+                <TouchableOpacity onPress={() => setReturnModalOrder(null)}>
+                  <Icon name="close" size={22} color="#6B7280" />
+                </TouchableOpacity>
+              </View>
+              <Text style={{ fontSize: 11.5, color: '#92400E', backgroundColor: '#FFFBEB', padding: 8, borderRadius: 8, marginBottom: 10 }}>
+                {evaluateReturnEligibility(returnModalOrder).policyNotice}
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                {RETURN_REASONS.map((r) => {
+                  const active = selectedReturnReason === r;
+                  return (
+                    <TouchableOpacity
+                      key={r}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: active ? '#059669' : '#E2E8F0',
+                        backgroundColor: active ? '#059669' : '#F8FAFC',
+                      }}
+                      onPress={() => setSelectedReturnReason(r)}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: active ? '#FFFFFF' : '#334155' }}>
+                        {r}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <TextInput
+                style={[styles.modalInput, { minHeight: 60, marginBottom: 12 }]}
+                value={returnNotes}
+                onChangeText={setReturnNotes}
+                placeholder="Describe affected items or quantity..."
+                multiline
+              />
+              <TouchableOpacity
+                style={styles.saveProfileBtn}
+                onPress={handleSubmitReturnRequest}
+              >
+                <Text style={styles.saveProfileBtnText}>Submit Return for Review</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      <RepeatOrderModal
+        visible={Boolean(repeatModalOrder)}
+        order={repeatModalOrder}
+        onClose={() => setRepeatModalOrder(null)}
+      />
     </ScrollView>
   );
 };
@@ -540,23 +1876,79 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
+  sectionHeaderSpread: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 12,
   },
   sectionTitle: {
     fontSize: 15,
     fontWeight: '800',
     color: '#111827',
   },
-  addressItem: {
-    padding: 12,
+  addAddrSmallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  addAddrSmallBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  emptyAddressBox: {
+    backgroundColor: '#F9FAFB',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#E5E7EB',
-    marginBottom: 8,
+    padding: 14,
+    alignItems: 'center',
+  },
+  emptyAddressTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#374151',
+    marginBottom: 4,
+  },
+  emptyAddressSub: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 16,
+    marginBottom: 10,
+  },
+  emptyAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#059669',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  emptyAddBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  addressItem: {
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    borderColor: '#E5E7EB',
+    marginBottom: 10,
     backgroundColor: '#FFFFFF',
   },
   addressItemSelected: {
@@ -565,8 +1957,8 @@ const styles = StyleSheet.create({
   },
   addressLeft: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    alignItems: 'flex-start',
+    gap: 10,
   },
   radioDot: {
     width: 16,
@@ -574,20 +1966,86 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 2,
     borderColor: '#9CA3AF',
+    marginTop: 2,
   },
   radioDotSelected: {
     borderColor: '#10B981',
     backgroundColor: '#10B981',
   },
+  addrBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
   addressTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#1F2937',
   },
+  addrTypeBadge: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  addrTypeBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  defaultBadge: {
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  defaultBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#1E40AF',
+  },
   addressDetail: {
+    fontSize: 11.5,
+    color: '#4B5563',
+    marginTop: 3,
+    lineHeight: 16,
+  },
+  addressPhoneLine: {
     fontSize: 11,
     color: '#6B7280',
-    marginTop: 2,
+    marginTop: 3,
+  },
+  addrActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0,0,0,0.06)',
+  },
+  addrActionChip: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  addrActionChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#374151',
+  },
+  addrDeleteChip: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  addrDeleteChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#DC2626',
   },
   emptyWishlistText: {
     fontSize: 12,
@@ -597,6 +2055,7 @@ const styles = StyleSheet.create({
   },
   wishlistScroll: {
     gap: 10,
+    marginTop: 10,
   },
   wishItemCard: {
     width: 100,
@@ -894,5 +2353,176 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.5,
+  },
+  orderTabsRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 12,
+    gap: 4,
+  },
+  orderTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  orderTabBtnActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  orderTabText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#6B7280',
+  },
+  orderTabTextActive: {
+    color: '#059669',
+  },
+  orderCard: {
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 10,
+    backgroundColor: '#F9FAFB',
+  },
+  orderCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 6,
+  },
+  orderIdText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  orderDateText: {
+    fontSize: 11,
+    color: '#6B7280',
+    marginTop: 1,
+  },
+  orderStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  orderStatusActive: {
+    backgroundColor: '#DBEAFE',
+  },
+  orderStatusDelivered: {
+    backgroundColor: '#DCFCE7',
+  },
+  orderStatusCancelled: {
+    backgroundColor: '#FEE2E2',
+  },
+  orderStatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1F2937',
+  },
+  orderItemsSummary: {
+    fontSize: 12,
+    color: '#4B5563',
+    marginBottom: 8,
+  },
+  orderBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  orderTotalText: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#059669',
+  },
+  orderActionsWrap: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  reorderChip: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#10B981',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  reorderChipText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  detailSubHead: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#6B7280',
+    textTransform: 'uppercase',
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  detailText: {
+    fontSize: 12,
+    color: '#374151',
+    lineHeight: 17,
+  },
+  detailItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+    gap: 8,
+  },
+  detailItemName: {
+    flex: 1,
+    fontSize: 12,
+    color: '#1F2937',
+    fontWeight: '600',
+  },
+  detailItemPrice: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  detailBillBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  detailFooterRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  detailReorderBtn: {
+    flex: 1,
+    backgroundColor: '#059669',
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  detailReorderBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  detailCancelBtn: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  detailCancelBtnText: {
+    color: '#DC2626',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

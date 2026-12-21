@@ -1,0 +1,91 @@
+name: QuickMart Secure Release Pipeline
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Target environment for manual deployment approval
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  ci-verify:
+    name: Typecheck, Build, Security & Test Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Mobile, Backend & Admin dependencies
+        run: |
+          cd QuickMart && npm ci
+          cd backend-api && npm ci
+          cd ../admin-dashboard && npm ci
+
+      - name: Secret hygiene scan
+        run: |
+          cd QuickMart
+          if grep -rn "rzp_live_\|sk_live_\|BEGIN PRIVATE KEY" src/ admin-dashboard/src/ backend-api/src/ --exclude-dir=node_modules | grep -v "startsWith('rzp_live_')"; then
+            echo "Forbidden live key or private key detected in source!"
+            exit 1
+          fi
+
+      - name: Typecheck Customer App, Backend API & Admin Portal
+        run: |
+          cd QuickMart && npx tsc --noEmit
+          cd backend-api && npx prisma generate && npm run typecheck && npm run build
+          cd ../admin-dashboard && npm run typecheck && npm run build
+
+      - name: Run Backend & Mobile Unit/Security Tests
+        run: |
+          cd QuickMart/backend-api
+          npm test
+          node test/verify_phase8d_backend.js
+          node test/verify_phase9a_security.js
+          cd ..
+          node scripts/verify_guest_checkout_auth.js
+          node scripts/verify_phase11a.js
+          node scripts/verify_phase11c.js
+
+  deploy-staging:
+    name: Deploy Staging (Manual Dispatch + Environment Approval)
+    needs: ci-verify
+    if: github.event_name == 'workflow_dispatch' && inputs.target_environment == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Validate Staging Migration & Health Gate (Placeholder — connect hosting CLI)
+        run: |
+          echo "1. Run prisma migrate deploy against isolated STAGING DATABASE_URL."
+          echo "2. Deploy backend container with ALLOW_LIVE_RAZORPAY=false."
+          echo "3. Deploy staging Admin Portal bundle with VITE_API_BASE_URL=https://api-staging.quickmart.example/api/v1."
+          echo "4. Probe GET /api/v1/health/ready and roll back to previous image on non-200 response."
+
+  deploy-production:
+    name: Deploy Production (Explicit Owner Approval Required)
+    needs: ci-verify
+    if: github.event_name == 'workflow_dispatch' && inputs.target_environment == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Pre-Deploy Backup, Migration Validation & Rollback Gate (Placeholder — connect hosting CLI)
+        run: |
+          echo "1. Require encrypted pre-deploy PostgreSQL snapshot before running prisma migrate deploy."
+          echo "2. Deploy pinned backend release tag; fail immediately if GET /api/v1/health/ready != 200."
+          echo "3. Automatically re-target traffic to last healthy release revision on failed readiness check."

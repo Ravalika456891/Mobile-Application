@@ -1,0 +1,154 @@
+{
+  "version": "1.0.0",
+  "assistantName": "QuickMart Support Assistant",
+  "mode": "deterministic_knowledge_base",
+  "policies": {
+    "noAutoRefundApproval": true,
+    "noOrderMutationWithoutConfirm": true,
+    "neverCollectSensitiveCredentials": [
+      "OTP",
+      "CVV",
+      "PIN",
+      "password",
+      "full card number"
+    ]
+  },
+  "topics": [
+    {
+      "id": "delivery_timing",
+      "title": "Delivery Timing & Live Tracking",
+      "keywords": ["delivery", "time", "timing", "eta", "when", "late", "delay", "track", "live track", "arrive", "rider"],
+      "answer": "QuickMart standard express delivery takes 15–30 minutes depending on your saved delivery address, store inventory, and slot availability. Open the Live Track tab to view your real-time order status and assigned rider details.",
+      "suggestedCategory": "Delivery delays",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "missing_damaged_items",
+      "title": "Missing or Damaged Items",
+      "keywords": ["missing", "damaged", "broken", "spoiled", "rotten", "leaking", "expired", "stale", "less item", "not in bag"],
+      "answer": "If an item from a delivered order is missing, damaged, or stale, please select the affected order and raise a support ticket under Missing products or Damaged products. Our support team reviews all claims before approving any replacement or refund.",
+      "suggestedCategory": "Missing products",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "incorrect_items",
+      "title": "Incorrect Items Delivered",
+      "keywords": ["wrong", "incorrect", "different item", "swapped", "not what i ordered"],
+      "answer": "If you received an incorrect item or wrong variant/weight, select the order and submit a support ticket under Incorrect products with the item name. We do not issue instant automated refunds; a support agent will verify and resolve it.",
+      "suggestedCategory": "Incorrect products",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "refund_status_rules",
+      "title": "Refund Status & Rules",
+      "keywords": ["refund", "money back", "cashback", "reversed", "credited", "bank", "upi refund"],
+      "answer": "Approved refunds are processed back to the original payment method (UPI/card takes 3–5 business days; wallet refunds reflect within 24 hours). Note that support tickets do not automatically approve refunds—each ticket is reviewed by our support team.",
+      "suggestedCategory": "Refund issues",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "order_cancellation",
+      "title": "Order Cancellation Policy",
+      "keywords": ["cancel", "cancellation", "stop order", "abort"],
+      "answer": "Orders can only be requested for cancellation before dispatch/out-for-delivery. You can review your active order in Live Track or submit a Cancellation request ticket with your explicit confirmation. Once packed or out for delivery, cancellation may not be possible.",
+      "suggestedCategory": "Cancellation requests",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "payment_failures",
+      "title": "Payment Failures & Double Charges",
+      "keywords": ["payment", "failed", "debited", "deducted", "upi", "card", "razorpay", "double charge", "stuck payment"],
+      "answer": "If an amount was debited but the order was not confirmed, banks typically auto-reverse failed UPI/card holds within 2–5 business days. Never share your OTP, CVV, PIN, or password. You can log a Payment issues ticket referencing your Order ID.",
+      "suggestedCategory": "Payment issues",
+      "requiresOrderCheck": true
+    },
+    {
+      "id": "coupon_eligibility",
+      "title": "Coupon Eligibility & Smart Coupons",
+      "keywords": ["coupon", "promo", "code", "discount", "offer", "voucher", "not applying", "smart coupon"],
+      "answer": "Coupons validate minimum order subtotal, expiry date, active cart category eligibility, and first-order rules. Use Smart Coupon Selection on your Cart screen to see exact eligibility reasons and savings calculations.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "loyalty_rewards",
+      "title": "QuickMart Rewards Points",
+      "keywords": ["reward", "points", "loyalty", "redeem", "expiry points", "pending points", "balance"],
+      "answer": "You earn QuickMart Rewards on eligible completed purchases. Points remain pending until order delivery confirmation and are reversed for cancelled or refunded orders. Open Account → QuickMart Rewards to inspect your points ledger and redemption rules.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "quickmart_plus",
+      "title": "QuickMart Plus Membership",
+      "keywords": ["plus", "membership", "free delivery", "member", "plan", "renew"],
+      "answer": "QuickMart Plus offers member delivery benefits, priority perks, and bonus reward multipliers on eligible plans. Open Account → QuickMart Plus Membership to view your active plan, billing cycle, and savings summary.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "refer_and_earn",
+      "title": "Refer & Earn Program",
+      "keywords": ["refer", "referral", "invite", "friend", "code share"],
+      "answer": "Share your referral code from Account → Refer & Earn. Referral rewards become eligible once your referred friend completes their qualifying first delivered order without cancellation.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "grocery_subscriptions",
+      "title": "Grocery Subscriptions",
+      "keywords": ["subscription", "daily milk", "weekly", "recurring", "pause", "skip", "schedule"],
+      "answer": "Manage recurring deliveries from Account → Grocery Subscriptions. You can pause, skip upcoming deliveries, adjust frequency, or update quantity anytime before the next scheduled cutoff.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "family_shopping_lists_cart",
+      "title": "Family Shopping Lists & Family Cart",
+      "keywords": ["family", "household", "shared list", "family cart", "member", "permission", "owner"],
+      "answer": "Create household lists and shared carts under Account → Family Lists / My Family Cart. In this prototype, household member profiles are local profiles managed by the Family Owner for collaborative list planning and cart approvals.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "pharmacy_prescriptions",
+      "title": "Pharmacy & Prescription Safety",
+      "keywords": ["pharmacy", "medicine", "tablet", "prescription", "rx", "doctor", "medical", "symptom", "fever", "dose"],
+      "answer": "Prescription (Rx) medicines require pharmacist/prescription verification and are never substituted or recommended automatically by AI. For medical symptoms, dosage, or drug interactions, always consult a licensed doctor or pharmacist.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "cafe_and_print_store",
+      "title": "QuickMart Café & Print Store",
+      "keywords": ["cafe", "coffee", "tea", "snack", "print", "document", "xerox", "pdf", "photocopy"],
+      "answer": "QuickMart Café (fresh snacks & beverages) and Print Store (document printing) are accessible from the Home / SuperStore sections with dedicated preparation and fulfillment tracking.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "delivery_fees_and_taxes",
+      "title": "Delivery Fees, Handling & Taxes",
+      "keywords": ["fee", "charge", "tax", "gst", "handling", "packaging", "surge", "bill", "invoice"],
+      "answer": "Every Cart and Order displays a transparent itemized breakdown: item subtotal, eligible coupon/rewards discount, delivery fee (waived for qualifying cart thresholds or Plus plans), and applicable taxes.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "account_and_saved_addresses",
+      "title": "Account & Saved Addresses",
+      "keywords": ["account", "address", "pin code", "pincode", "location", "profile", "phone", "email"],
+      "answer": "Update your profile or manage delivery addresses under Account → Saved Addresses. Changing your active address updates store availability and estimated delivery time automatically.",
+      "suggestedCategory": null,
+      "requiresOrderCheck": false
+    },
+    {
+      "id": "support_escalation",
+      "title": "Support Ticket Escalation",
+      "keywords": ["ticket", "human", "agent", "complaint", "escalate", "help", "support", "contact"],
+      "answer": "If an issue requires manual review, select an order below and confirm creating an official Support Ticket. You will receive a tracked Ticket ID with live status updates.",
+      "suggestedCategory": "Order not received",
+      "requiresOrderCheck": true
+    }
+  ]
+}

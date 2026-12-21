@@ -1,0 +1,265 @@
+{
+  "version": "1.0.0",
+  "collections": [
+    {
+      "collectionId": "campus-essentials",
+      "collectionName": "Campus Essentials",
+      "collectionDescription": "Everyday staples, quick meals, study stationery, personal care & electronics for students and hostel residents.",
+      "collectionImage": "https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=600&auto=format&fit=crop&q=80",
+      "productReferences": [],
+      "categoryReferences": [
+        "instant-food",
+        "snacks-munchies",
+        "beverages-drinks",
+        "tea-coffee-breakfast",
+        "biscuits-bakery",
+        "atta-rice-dal-grains",
+        "dairy-bread-eggs",
+        "personal-care",
+        "stationery-office",
+        "stationery",
+        "electronics-accessories",
+        "home-living",
+        "books-gifts"
+      ],
+      "eligibilityRules": {
+        "excludePrescriptionRx": true,
+        "requiresBatchSafety": false,
+        "requiresQualityControl": false,
+        "studentIdCollected": false,
+        "studentExclusiveDiscountsActive": false
+      },
+      "displayOrder": 1,
+      "activeStatus": "active",
+      "subCollections": [
+        {
+          "id": "hostel-essentials",
+          "label": "Hostel Essentials",
+          "categories": ["instant-food", "tea-coffee-breakfast", "home-living", "home-care"],
+          "keywords": ["kettle", "noodles", "coffee", "tea", "oats", "bucket", "storage", "snack", "biscuit"]
+        },
+        {
+          "id": "student-groceries",
+          "label": "Student Groceries",
+          "categories": ["dairy-bread-eggs", "atta-rice-dal-grains", "fruits-vegetables", "dairy", "rice-grains"],
+          "keywords": ["milk", "bread", "egg", "rice", "dal", "banana", "apple", "curd", "paneer"]
+        },
+        {
+          "id": "quick-meals",
+          "label": "Quick Meals",
+          "categories": ["instant-food", "snacks-munchies", "biscuits-bakery", "frozen-icecream"],
+          "keywords": ["maggi", "noodle", "pasta", "poha", "upma", "soup", "ready", "ramen", "oats"]
+        },
+        {
+          "id": "study-essentials",
+          "label": "Study Essentials",
+          "categories": ["stationery-office", "stationery", "books-gifts", "beverages-drinks"],
+          "keywords": ["notebook", "pen", "pencil", "marker", "highlighter", "sticky", "book", "coffee"]
+        },
+        {
+          "id": "personal-care",
+          "label": "Personal Care",
+          "categories": ["personal-care", "beauty-cosmetics"],
+          "keywords": ["soap", "shampoo", "toothpaste", "face wash", "deodorant", "sanitizer", "brush"]
+        },
+        {
+          "id": "electronics-accessories",
+          "label": "Electronics & Accessories",
+          "categories": ["electronics-accessories", "accessories"],
+          "keywords": ["earbud", "cable", "charger", "power bank", "usb", "mouse", "adapter"]
+        },
+        {
+          "id": "budget-essentials",
+          "label": "Budget Essentials",
+          "categories": ["instant-food", "snacks-munchies", "biscuits-bakery", "dairy-bread-eggs", "personal-care", "stationery-office"],
+          "keywords": [],
+          "maxPriceRupees": 150
+        },
+        {
+          "id": "exam-essentials",
+          "label": "Exam Essentials",
+          "categories": ["tea-coffee-breakfast", "snacks-munchies", "stationery-office", "dry-fruits-nuts-seeds", "beverages-drinks"],
+          "keywords": ["coffee", "tea", "almond", "walnut", "pen", "notebook", "chocolate", "energy"]
+        }
+      ],
+      "templates": [
+        {
+          "id": "hostel-starter-kit",
+          "title": "Hostel Starter Kit",
+          "description": "Quick setup items for hostel move-in (instant meals, tea/coffee, personal care & notebook).",
+          "itemKeywords": ["maggi", "coffee", "soap", "toothpaste", "notebook", "biscuit"]
+        },
+        {
+          "id": "weekly-student-groceries",
+          "title": "Weekly Grocery Essentials",
+          "description": "7-day milk, bread, eggs, bananas and quick snacks for student rooms.",
+          "itemKeywords": ["milk", "bread", "egg", "banana", "oats"]
+        },
+        {
+          "id": "monthly-student-essentials",
+          "title": "Monthly Student Essentials",
+          "description": "Monthly rice, dal, cooking staples, toiletries and stationery refill.",
+          "itemKeywords": ["rice", "dal", "oil", "shampoo", "pen"]
+        },
+        {
+          "id": "exam-preparation-essentials",
+          "title": "Exam Preparation Essentials",
+          "description": "Coffee, green tea, almonds, late-night snacks, pens & highlighters.",
+          "itemKeywords": ["coffee", "almond", "chocolate", "pen", "notebook"]
+        },
+        {
+          "id": "personal-care-essentials",
+          "title": "Personal Care Essentials",
+          "description": "Everyday hygiene & grooming basics referenced directly from catalogue.",
+          "itemKeywords": ["soap", "shampoo", "toothpaste", "face wash", "deodorant"]
+        }
+      ]
+    },
+    {
+      "collectionId": "office-essentials",
+      "collectionName": "Office Essentials",
+      "collectionDescription": "Workplace stationery, pantry tea/coffee, snacks, cleaning supplies and everyday tech accessories.",
+      "collectionImage": "https://images.unsplash.com/photo-1497215842964-222b430dc094?w=600&auto=format&fit=crop&q=80",
+      "productReferences": [],
+      "categoryReferences": [
+        "stationery-office",
+        "stationery",
+        "tea-coffee-breakfast",
+        "snacks-munchies",
+        "biscuits-bakery",
+        "beverages-drinks",
+        "home-care",
+        "electronics-accessories",
+        "dry-fruits-nuts-seeds",
+        "dairy-bread-eggs"
+      ],
+      "eligibilityRules": {
+        "excludePrescriptionRx": true,
+        "requiresBatchSafety": false,
+        "requiresQualityControl": false,
+        "corporateCreditActive": false,
+        "separateBusinessCart": false
+      },
+      "displayOrder": 2,
+      "activeStatus": "active",
+      "subCollections": [
+        {
+          "id": "office-stationery",
+          "label": "Office Stationery",
+          "categories": ["stationery-office", "stationery"],
+          "keywords": ["pen", "notebook", "marker", "file", "folder", "stapler", "sticky", "tape"]
+        },
+        {
+          "id": "pantry-essentials",
+          "label": "Pantry Essentials",
+          "categories": ["tea-coffee-breakfast", "dairy-bread-eggs", "beverages-drinks"],
+          "keywords": ["tea", "coffee", "sugar", "milk", "biscuit", "green tea", "water"]
+        },
+        {
+          "id": "office-snacks",
+          "label": "Office Snacks",
+          "categories": ["snacks-munchies", "biscuits-bakery", "dry-fruits-nuts-seeds"],
+          "keywords": ["biscuit", "cookie", "chips", "makhana", "almond", "cashew", "mixture", "bar"]
+        },
+        {
+          "id": "cleaning-supplies",
+          "label": "Cleaning Supplies",
+          "categories": ["home-care", "household"],
+          "keywords": ["cleaner", "detergent", "tissue", "wipe", "sanitizer", "disinfectant", "spray", "liquid"]
+        },
+        {
+          "id": "office-electronics",
+          "label": "Electronics & Accessories",
+          "categories": ["electronics-accessories", "accessories"],
+          "keywords": ["mouse", "cable", "usb", "charger", "extension", "battery", "earbud"]
+        },
+        {
+          "id": "printing-supplies",
+          "label": "Printing Supplies",
+          "categories": ["stationery-office", "stationery"],
+          "keywords": ["paper", "a4", "sheet", "ink", "folder", "binder", "label"]
+        },
+        {
+          "id": "meeting-essentials",
+          "label": "Meeting Essentials",
+          "categories": ["tea-coffee-breakfast", "biscuits-bakery", "beverages-drinks", "stationery-office"],
+          "keywords": ["coffee", "water", "cookie", "biscuit", "marker", "notebook", "tissue"]
+        },
+        {
+          "id": "employee-essentials",
+          "label": "Employee Essentials",
+          "categories": ["tea-coffee-breakfast", "dry-fruits-nuts-seeds", "personal-care", "snacks-munchies"],
+          "keywords": ["sanitizer", "tissue", "green tea", "coffee", "almond", "handwash"]
+        }
+      ],
+      "templates": [
+        {
+          "id": "office-pantry-restock",
+          "title": "Office Pantry Restock",
+          "description": "Tea, coffee, milk, sugar and cookies for daily team breaks.",
+          "itemKeywords": ["tea", "coffee", "sugar", "milk", "biscuit"]
+        },
+        {
+          "id": "meeting-essentials",
+          "title": "Meeting Essentials",
+          "description": "Bottle water, cookies, coffee, markers and sticky notes for conference rooms.",
+          "itemKeywords": ["water", "coffee", "cookie", "marker", "notebook"]
+        },
+        {
+          "id": "stationery-restock",
+          "title": "Stationery Restock",
+          "description": "Pens, notebooks, markers, sticky pads and folders.",
+          "itemKeywords": ["pen", "notebook", "marker", "folder"]
+        },
+        {
+          "id": "workplace-cleaning-essentials",
+          "title": "Workplace Cleaning Essentials",
+          "description": "Surface cleaner, handwash, sanitizer and tissue boxes.",
+          "itemKeywords": ["cleaner", "handwash", "sanitizer", "tissue"]
+        },
+        {
+          "id": "monthly-office-supplies",
+          "title": "Monthly Office Supplies",
+          "description": "Combined pantry, cleaning & stationery essentials.",
+          "itemKeywords": ["coffee", "tea", "cleaner", "pen", "paper", "tissue"]
+        }
+      ]
+    },
+    {
+      "collectionId": "save-more-deals",
+      "collectionName": "Save More Deals",
+      "collectionDescription": "Near-expiry discounted store — awaits centralized batch-level expiry tracking & food-safety operations.",
+      "collectionImage": "https://images.unsplash.com/photo-1542838132-92c53300491e?w=600&auto=format&fit=crop&q=80",
+      "productReferences": [],
+      "categoryReferences": ["dairy-bread-eggs", "biscuits-bakery", "snacks-munchies"],
+      "eligibilityRules": {
+        "excludePrescriptionRx": true,
+        "requiresBatchSafety": true,
+        "requiresQualityControl": true,
+        "allowSampleDemoInCheckout": false
+      },
+      "displayOrder": 3,
+      "activeStatus": "inactive_pending_ops",
+      "subCollections": [],
+      "templates": []
+    },
+    {
+      "collectionId": "perfectly-imperfect",
+      "collectionName": "Perfectly Imperfect",
+      "collectionDescription": "Cosmetically imperfect fresh produce — awaits verified QC farm produce inventory.",
+      "collectionImage": "https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=600&auto=format&fit=crop&q=80",
+      "productReferences": [],
+      "categoryReferences": ["fruits-vegetables", "fruits", "vegetables"],
+      "eligibilityRules": {
+        "excludePrescriptionRx": true,
+        "requiresBatchSafety": false,
+        "requiresQualityControl": true,
+        "foodWasteClaimsDisabled": true
+      },
+      "displayOrder": 4,
+      "activeStatus": "inactive_pending_ops",
+      "subCollections": [],
+      "templates": []
+    }
+  ]
+}

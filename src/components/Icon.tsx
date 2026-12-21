@@ -41,6 +41,22 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  Pill,
+  Stethoscope,
+  Thermometer,
+  HeartPulse,
+  FileText,
+  AlarmClock,
+  ArrowLeft,
+  Droplets,
+  Sun,
+  Cross,
+  ClipboardList,
+  Mic,
+  Camera,
+  ScanLine,
+  Bot,
+  LifeBuoy,
 } from 'lucide-react-native';
 
 export type IconName =
@@ -101,7 +117,12 @@ export type IconName =
   | 'lock-closed-outline'
   | 'eye-outline'
   | 'eye-off-outline'
-  | 'alert-circle';
+  | 'alert-circle'
+  | 'mic-outline'
+  | 'camera-outline'
+  | 'scan-outline'
+  | 'bot'
+  | 'help-buoy';
 
 interface IconProps {
   name: IconName | string;
@@ -212,6 +233,49 @@ export const Icon: React.FC<IconProps> = ({ name, size = 20, color = '#000000', 
       return <EyeOff size={size} color={color} style={style} />;
     case 'alert-circle':
       return <AlertCircle size={size} color={color} style={style} />;
+    case 'medkit-outline':
+    case 'pill':
+      return <Pill size={size} color={color} style={style} />;
+    case 'stethoscope':
+      return <Stethoscope size={size} color={color} style={style} />;
+    case 'thermometer-outline':
+      return <Thermometer size={size} color={color} style={style} />;
+    case 'pulse-outline':
+    case 'fitness-outline':
+      return <HeartPulse size={size} color={color} style={style} />;
+    case 'document-text-outline':
+      return <FileText size={size} color={color} style={style} />;
+    case 'alarm-outline':
+      return <AlarmClock size={size} color={color} style={style} />;
+    case 'arrow-back':
+      return <ArrowLeft size={size} color={color} style={style} />;
+    case 'water-outline':
+      return <Droplets size={size} color={color} style={style} />;
+    case 'sunny-outline':
+      return <Sun size={size} color={color} style={style} />;
+    case 'bandage-outline':
+      return <Cross size={size} color={color} style={style} />;
+    case 'leaf-outline':
+      return <Leaf size={size} color={color} style={style} />;
+    case 'sparkles-outline':
+      return <Sparkles size={size} color={color} style={style} />;
+    case 'happy-outline':
+      return <Heart size={size} color={color} style={style} />;
+    case 'clipboard':
+    case 'clipboard-outline':
+      return <ClipboardList size={size} color={color} style={style} />;
+    case 'search-outline':
+      return <Search size={size} color={color} style={style} />;
+    case 'mic-outline':
+      return <Mic size={size} color={color} style={style} />;
+    case 'camera-outline':
+      return <Camera size={size} color={color} style={style} />;
+    case 'scan-outline':
+      return <ScanLine size={size} color={color} style={style} />;
+    case 'bot':
+      return <Bot size={size} color={color} style={style} />;
+    case 'help-buoy':
+      return <LifeBuoy size={size} color={color} style={style} />;
     default:
       return <Zap size={size} color={color} style={style} />;
   }

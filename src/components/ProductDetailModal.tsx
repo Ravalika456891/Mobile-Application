@@ -11,7 +11,24 @@ import {
   TextInput,
 } from 'react-native';
 import { Icon } from './Icon';
+import { QuantityControl } from './QuantityControl';
 import { useApp } from '../context/AppContext';
+import { extractVerifiedNutrition, formatNutritionValue, isHealthyFoodEligible } from '../services/healthyService';
+import { isSubscriptionEligibleProduct } from '../services/subscriptionService';
+import { getIntelligentProductAlternatives } from '../services/recommendationEngine';
+import {
+  StoragePreference,
+  compareProductsUnified,
+  recommendPackageSizes,
+} from '../services/budgetService';
+import {
+  PRODUCT_REVIEWS_BACKEND_ACTIVE,
+  ReviewSortOption,
+  checkVerifiedPurchaseEligibility,
+  sortProductReviews,
+  summarizeProductReviews,
+} from '../services/productReviewService';
+import { getProductAlertsDB, upsertProductAlertDB } from '../services/database';
 import { ProductVariant } from '../types';
 import { resolveProductImageSource, DEFAULT_FALLBACK_IMAGE } from '../utils/imageRegistry';
 
@@ -20,24 +37,32 @@ const FALLBACK_IMAGE =
 
 export const ProductDetailModal: React.FC = () => {
   const {
+    currentUser,
     selectedProduct,
     setSelectedProduct,
+    products,
+    ordersList,
     addToCart,
     removeFromCart,
-    getItemQuantity,
+    getItemVariantQuantity,
     toggleWishlist,
     isInWishlist,
     selectedDeliveryAddress,
     checkPincodeServiceability,
+    setActiveTab,
     showToast,
   } = useApp();
 
   const [imgError, setImgError] = useState(false);
   const [selectedVolume, setSelectedVolume] = useState<string | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
+  const [packMultiplier, setPackMultiplier] = useState<1 | 2 | 5>(1);
+  const [packStoragePref, setPackStoragePref] = useState<StoragePreference>('standard');
+  const [reviewSort, setReviewSort] = useState<ReviewSortOption>('recent');
 
-  // Pincode serviceability checker
+  // Pincode serviceability checker + Tracked price baseline
   const [pincodeInput, setPincodeInput] = useState('');
+  const [trackedBaselinePrice, setTrackedBaselinePrice] = useState<number | null>(null);
   const [pincodeCheckResult, setPincodeCheckResult] = useState<{
     serviceable: boolean;
     message: string;
@@ -55,7 +80,20 @@ export const ProductDetailModal: React.FC = () => {
     if (selectedProduct?.variants && selectedProduct.variants.length > 0) {
       setSelectedVariant(selectedProduct.variants[0]);
     }
-  }, [selectedProduct?.id, selectedDeliveryAddress?.pincode]);
+    if (selectedProduct?.id) {
+      const cid = currentUser?.uid || String(currentUser?.id || 'guest');
+      getProductAlertsDB(cid)
+        .then((alerts) => {
+          const match = alerts.find(
+            (a) => a.productId === selectedProduct.id && a.type === 'price_drop'
+          );
+          setTrackedBaselinePrice(match ? match.lastKnownPrice : null);
+        })
+        .catch(() => setTrackedBaselinePrice(null));
+    } else {
+      setTrackedBaselinePrice(null);
+    }
+  }, [selectedProduct?.id, selectedDeliveryAddress?.pincode, currentUser?.uid, currentUser?.id]);
 
   if (!selectedProduct) return null;
 
@@ -94,16 +132,27 @@ export const ProductDetailModal: React.FC = () => {
       ? activeOption.size
       : selectedProduct.weightOrSize;
 
-  const currentProductToAdd = activeOption
-    ? {
-      ...selectedProduct,
-      price: displayPrice,
-      originalPrice: displayOriginalPrice,
-      weightOrSize: displayWeightOrSize,
-    }
-    : selectedProduct;
+  const effectiveVariant: ProductVariant | undefined = selectedVariant
+    ? selectedVariant
+    : activeOption
+      ? {
+          id: `${selectedProduct.id}::vol::${activeOption.size}`,
+          name: activeOption.size,
+          size: activeOption.size,
+          price: activeOption.price,
+          originalPrice: activeOption.originalPrice,
+          stock: selectedProduct.stockCount,
+          stockCount: selectedProduct.stockCount,
+          inStock: selectedProduct.inStock,
+        }
+      : undefined;
 
-  const quantity = getItemQuantity(selectedProduct.id);
+  const effectiveStockCount = effectiveVariant
+    ? (effectiveVariant.stock ?? effectiveVariant.stockCount ?? selectedProduct.stockCount ?? 0)
+    : (selectedProduct.stockCount ?? 0);
+  const isEffectiveInStock = selectedProduct.inStock !== false && effectiveStockCount > 0;
+
+  const quantity = getItemVariantQuantity(selectedProduct.id, effectiveVariant?.id);
   const isFavorite = isInWishlist(selectedProduct.id);
 
   const discountPercent = displayOriginalPrice
@@ -249,6 +298,271 @@ export const ProductDetailModal: React.FC = () => {
             <Text style={styles.title}>{selectedProduct.name}</Text>
             <Text style={styles.weight}>{displayWeightOrSize}</Text>
 
+            {/* Quick Subscribe Entry for Eligible Recurring Groceries */}
+            {isSubscriptionEligibleProduct(selectedProduct) && (
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: '#ECFDF5',
+                  borderWidth: 1,
+                  borderColor: '#A7F3D0',
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  marginTop: 8,
+                }}
+                onPress={() => {
+                  setSelectedProduct(null);
+                  setActiveTab('subscriptions');
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Icon name="alarm-outline" size={15} color="#059669" />
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#065F46' }}>
+                    Need this regularly? Schedule in My Subscriptions
+                  </Text>
+                </View>
+                <Icon name="chevron-forward" size={14} color="#059669" />
+              </TouchableOpacity>
+            )}
+
+            {/* Consolidated Product Comparison: Unit Price, Brand & Verified Nutrition (Module 3) */}
+            {(() => {
+              const unitComp = compareProductsUnified(selectedProduct, products);
+              const alts = getIntelligentProductAlternatives({
+                target: selectedProduct,
+                allProducts: products,
+                limit: 4,
+              });
+              if (unitComp.rows.length === 0 && alts.length === 0 && trackedBaselinePrice === null) return null;
+              return (
+                <View style={{ marginTop: 12, gap: 8 }}>
+                  {trackedBaselinePrice !== null && (
+                    <View
+                      style={{
+                        backgroundColor: '#FFFBEB',
+                        borderWidth: 1,
+                        borderColor: '#FDE68A',
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400E' }}>
+                        Tracked Price Alert Baseline: ₹{trackedBaselinePrice} → Live: ₹{displayPrice}
+                      </Text>
+                    </View>
+                  )}
+
+                  {unitComp.rows.length > 0 && (
+                    <View
+                      style={{
+                        backgroundColor: '#ECFDF5',
+                        borderWidth: 1,
+                        borderColor: '#A7F3D0',
+                        borderRadius: 12,
+                        padding: 10,
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>
+                        Product Comparison ({unitComp.rows.length} compatible option(s))
+                      </Text>
+                      {unitComp.rows.map((row) => (
+                        <TouchableOpacity
+                          key={row.product.id}
+                          style={{
+                            flexDirection: 'row',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            paddingTop: 5,
+                            borderTopWidth: 1,
+                            borderTopColor: '#D1FAE5',
+                          }}
+                          onPress={() => setSelectedProduct(row.product)}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0F172A' }} numberOfLines={1}>
+                              {row.brand}: {row.product.name} ({row.product.weightOrSize})
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: '#047857' }}>
+                              ₹{row.product.price} • {row.primaryRateLabel}
+                              {row.secondaryRateLabel ? ` (${row.secondaryRateLabel})` : ''}
+                            </Text>
+                            {row.nutrition.hasVerifiedData && (
+                              <Text style={{ fontSize: 10, color: '#475569' }}>
+                                Nutrition ({row.nutrition.basisLabel}):{' '}
+                                {row.nutrition.caloriesKcal !== null ? `${row.nutrition.caloriesKcal} kcal` : 'Cal N/A'} •{' '}
+                                {row.nutrition.proteinG !== null ? `Pro ${row.nutrition.proteinG}g` : 'Pro N/A'} •{' '}
+                                {row.nutrition.totalSugarG !== null ? `Sug ${row.nutrition.totalSugarG}g` : 'Sug N/A'}
+                              </Text>
+                            )}
+                          </View>
+                          <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                            {row.isBestUnitValue && (
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#065F46', backgroundColor: '#A7F3D0', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+                                BEST VALUE
+                              </Text>
+                            )}
+                            {row.isLowestPurchasePrice && (
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#1E40AF', backgroundColor: '#DBEAFE', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+                                LOWEST PRICE
+                              </Text>
+                            )}
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+
+                      {(() => {
+                        const packAdvice = recommendPackageSizes({
+                          target: selectedProduct,
+                          allProducts: products,
+                          requiredMultiplier: packMultiplier,
+                          storagePreference: packStoragePref,
+                        });
+                        if (!packAdvice.eligible || packAdvice.options.length === 0) return null;
+                        return (
+                          <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#A7F3D0', gap: 6 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#065F46' }}>
+                              Smart Package Size Recommendation
+                            </Text>
+                            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                              {([1, 2, 5] as const).map((m) => (
+                                <TouchableOpacity
+                                  key={m}
+                                  style={{
+                                    paddingHorizontal: 8,
+                                    paddingVertical: 3,
+                                    borderRadius: 999,
+                                    backgroundColor: packMultiplier === m ? '#059669' : '#FFFFFF',
+                                    borderWidth: 1,
+                                    borderColor: '#059669',
+                                  }}
+                                  onPress={() => setPackMultiplier(m)}
+                                >
+                                  <Text style={{ fontSize: 10.5, fontWeight: '700', color: packMultiplier === m ? '#FFFFFF' : '#059669' }}>
+                                    Need {m}× pack
+                                  </Text>
+                                </TouchableOpacity>
+                              ))}
+                              {(['compact', 'standard', 'bulk_ok'] as StoragePreference[]).map((st) => (
+                                <TouchableOpacity
+                                  key={st}
+                                  style={{
+                                    paddingHorizontal: 8,
+                                    paddingVertical: 3,
+                                    borderRadius: 999,
+                                    backgroundColor: packStoragePref === st ? '#0F766E' : '#F8FAFC',
+                                    borderWidth: 1,
+                                    borderColor: '#CBD5E1',
+                                  }}
+                                  onPress={() => setPackStoragePref(st)}
+                                >
+                                  <Text style={{ fontSize: 10, fontWeight: '700', color: packStoragePref === st ? '#FFFFFF' : '#475569' }}>
+                                    {st === 'compact' ? 'Small Storage' : st === 'standard' ? 'Normal' : 'Bulk OK'}
+                                  </Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
+                            <Text style={{ fontSize: 11, color: '#064E3B', fontWeight: '700' }}>
+                              {packAdvice.recommendationNote}
+                            </Text>
+                            <Text style={{ fontSize: 10, color: '#64748B' }}>
+                              {packAdvice.verifiedVsEstimateNote}
+                            </Text>
+                          </View>
+                        );
+                      })()}
+                    </View>
+                  )}
+
+                  {alts.length > 0 && (
+                    <>
+                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                        Smart Alternatives ({alts.length})
+                      </Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                        {alts.map((alt) => (
+                          <TouchableOpacity
+                            key={alt.product.id}
+                            style={{
+                              width: 175,
+                              backgroundColor: '#F8FAFC',
+                              borderWidth: 1,
+                              borderColor: '#E2E8F0',
+                              borderRadius: 12,
+                              padding: 9,
+                              gap: 3,
+                            }}
+                            onPress={() => setSelectedProduct(alt.product)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }} numberOfLines={1}>
+                              {alt.product.name}
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: '#64748B' }}>
+                              {alt.product.weightOrSize}
+                              {alt.unitPriceLabel ? ` • ${alt.unitPriceLabel}` : ''}
+                            </Text>
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#059669' }} numberOfLines={1}>
+                              {alt.reason}
+                            </Text>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                              <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>
+                                ₹{alt.product.price}
+                              </Text>
+                              <QuantityControl product={alt.product} size="sm" />
+                            </View>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </>
+                  )}
+                </View>
+              );
+            })()}
+
+            {/* Verified Nutrition & Ingredients Panel (Healthy Shopping Integration) */}
+            {isHealthyFoodEligible(selectedProduct) && (() => {
+              const nutr = extractVerifiedNutrition(selectedProduct);
+              return (
+                <View
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                    borderRadius: 12,
+                    padding: 12,
+                    marginTop: 10,
+                    marginBottom: 4,
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A', marginBottom: 4 }}>
+                    Nutrition &amp; Dietary Info ({nutr.basisLabel})
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: '#475569', marginBottom: 6 }}>
+                    Diet: {nutr.dietaryLabel}
+                    {nutr.hasVerifiedData
+                      ? ` • Energy: ${formatNutritionValue(nutr.caloriesKcal, 'kcal')} • Protein: ${formatNutritionValue(nutr.proteinG, 'g')} • Sugar: ${formatNutritionValue(nutr.totalSugarG, 'g')} • Fibre: ${formatNutritionValue(nutr.fibreG, 'g')}`
+                      : ' • Detailed nutrition panel: Not listed by brand'}
+                  </Text>
+                  {nutr.ingredients && (
+                    <Text style={{ fontSize: 11.5, color: '#334155', marginBottom: 4 }}>
+                      Ingredients: {nutr.ingredients}
+                    </Text>
+                  )}
+                  {nutr.allergens.length > 0 && (
+                    <Text style={{ fontSize: 11, color: '#B45309', fontWeight: '700' }}>
+                      Allergens: {nutr.allergens.join(', ')} (Verify physical packaging)
+                    </Text>
+                  )}
+                </View>
+              );
+            })()}
+
             {/* Verified Sugar Banner */}
             {selectedProduct.sugarLabel && (
               <View
@@ -308,10 +622,10 @@ export const ProductDetailModal: React.FC = () => {
                 </Text>
               </View>
 
-              <View style={styles.stockBadge}>
-                <View style={styles.greenDot} />
-                <Text style={styles.stockText}>
-                  In Stock ({selectedProduct.stockCount} left)
+              <View style={[styles.stockBadge, !isEffectiveInStock && { backgroundColor: '#FEE2E2' }]}>
+                <View style={[styles.greenDot, !isEffectiveInStock && { backgroundColor: '#DC2626' }]} />
+                <Text style={[styles.stockText, !isEffectiveInStock && { color: '#991B1B' }]}>
+                  {isEffectiveInStock ? `In Stock (${effectiveStockCount} left)` : 'Out of Stock'}
                 </Text>
               </View>
             </View>
@@ -750,6 +1064,79 @@ export const ProductDetailModal: React.FC = () => {
                 <Text style={styles.guaranteeLabel}>Instant Return at Doorstep</Text>
               </View>
             </View>
+
+            {/* Phase 11A: Product Reviews & Ratings (Prepared & Honestly Gated — zero fake reviews) */}
+            {(() => {
+              const genuineReviews = [] as any[]; // Populated strictly from centralized verified backend once enabled
+              const summary = summarizeProductReviews(genuineReviews);
+              const sorted = sortProductReviews(genuineReviews, reviewSort);
+              const eligibility = checkVerifiedPurchaseEligibility({
+                productId: selectedProduct.id,
+                orders: ordersList,
+                existingReviews: genuineReviews,
+              });
+
+              return (
+                <View style={styles.specCard}>
+                  <View style={[styles.specCardHeader, { justifyContent: 'space-between' }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name="star" size={16} color="#F59E0B" />
+                      <Text style={styles.specCardTitle}>Customer Reviews &amp; Ratings</Text>
+                    </View>
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0F172A' }}>
+                      {summary.averageRating !== null ? `${summary.averageRating}/5` : 'No verified reviews yet'} ({summary.totalCount})
+                    </Text>
+                  </View>
+
+                  {summary.distribution.map((row) => (
+                    <View key={row.stars} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', width: 26, color: '#475569' }}>{row.stars}★</Text>
+                      <View style={{ flex: 1, height: 6, borderRadius: 999, backgroundColor: '#E2E8F0', overflow: 'hidden' }}>
+                        <View style={{ width: `${row.percent}%` as any, height: '100%', backgroundColor: '#F59E0B' }} />
+                      </View>
+                      <Text style={{ fontSize: 10, color: '#64748B', width: 24, textAlign: 'right' }}>{row.count}</Text>
+                    </View>
+                  ))}
+
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, marginBottom: 8 }}>
+                    {(['recent', 'highest', 'lowest'] as ReviewSortOption[]).map((s) => (
+                      <TouchableOpacity
+                        key={s}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: reviewSort === s ? '#0F172A' : '#F1F5F9',
+                        }}
+                        onPress={() => setReviewSort(s)}
+                      >
+                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: reviewSort === s ? '#FFFFFF' : '#475569' }}>
+                          {s === 'recent' ? 'Recent' : s === 'highest' ? 'Highest' : 'Lowest'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  <View style={{ backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, gap: 4 }}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0F172A' }}>
+                      {eligibility.eligible
+                        ? '✓ Verified Purchase Eligible'
+                        : 'Verified Purchase Policy Active'}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: '#475569', lineHeight: 16 }}>
+                      {PRODUCT_REVIEWS_BACKEND_ACTIVE
+                        ? eligibility.reason
+                        : `${eligibility.reason} Shared customer review submission, duplicate checks, and Admin moderation stay inactive until centralized ProductReview PostgreSQL APIs are enabled. QuickMart never shows fake reviews or exposes customer phone/email details.`}
+                    </Text>
+                    {sorted.length === 0 && (
+                      <Text style={{ fontSize: 10.5, color: '#64748B', marginTop: 2 }}>
+                        0 moderated reviews loaded.
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              );
+            })()}
           </ScrollView>
 
           {/* Bottom Fixed Action Bar */}
@@ -763,32 +1150,56 @@ export const ProductDetailModal: React.FC = () => {
               </Text>
             </View>
 
-            {quantity === 0 ? (
-              <TouchableOpacity
-                style={styles.addCartBtn}
-                onPress={() => addToCart(currentProductToAdd, selectedVariant || undefined)}
-                activeOpacity={0.85}
-              >
-                <Icon name="cart" size={17} color="#FFF" />
-                <Text style={styles.addCartBtnText}>Add To Cart</Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.counterBar}>
-                <TouchableOpacity
-                  style={styles.counterBtn}
-                  onPress={() => removeFromCart(selectedProduct.id, selectedVariant?.id)}
-                >
-                  <Icon name="remove" size={17} color="#FFF" />
-                </TouchableOpacity>
-                <Text style={styles.counterQty}>{quantity}</Text>
-                <TouchableOpacity
-                  style={styles.counterBtn}
-                  onPress={() => addToCart(currentProductToAdd, selectedVariant || undefined)}
-                >
-                  <Icon name="add" size={17} color="#FFF" />
-                </TouchableOpacity>
-              </View>
-            )}
+            {(() => {
+              const variantStock = selectedVariant
+                ? selectedVariant.stock ?? selectedVariant.stockCount ?? selectedProduct.stockCount
+                : selectedProduct.stockCount;
+              const isAvailable = Boolean(
+                selectedProduct.inStock &&
+                  (selectedVariant
+                    ? selectedVariant.inStock !== false && (variantStock ?? 0) > 0
+                    : (selectedProduct.stockCount ?? 0) > 0)
+              );
+
+              if (!isAvailable) {
+                return (
+                  <TouchableOpacity
+                    style={[styles.addCartBtn, { backgroundColor: '#D97706' }]}
+                    onPress={async () => {
+                      const cid = currentUser?.uid || String(currentUser?.id || 'guest');
+                      const variantId = selectedVariant
+                        ? selectedVariant.id || selectedVariant.sku || selectedVariant.name || displayWeightOrSize
+                        : undefined;
+                      await upsertProductAlertDB(cid, {
+                        productId: selectedProduct.id,
+                        productName: selectedProduct.name,
+                        variantId,
+                        variantLabel: selectedVariant ? displayWeightOrSize : undefined,
+                        type: 'back_in_stock',
+                        status: 'active',
+                        lastKnownInStock: false,
+                        lastKnownPrice: displayPrice,
+                        notifiedEventKey: null,
+                      });
+                      showToast(`Notify Me saved for ${selectedProduct.name} in My Alerts`);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <Icon name="notifications-outline" size={17} color="#FFF" />
+                    <Text style={styles.addCartBtnText}>Notify Me</Text>
+                  </TouchableOpacity>
+                );
+              }
+
+              return (
+                <QuantityControl
+                  product={selectedProduct}
+                  variant={effectiveVariant}
+                  size="lg"
+                  showLabel
+                />
+              );
+            })()}
           </View>
         </View>
       </View>

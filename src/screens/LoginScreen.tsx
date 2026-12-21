@@ -7,139 +7,162 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Modal,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
 } from 'react-native';
 import { Icon } from '../components/Icon';
 import { useApp } from '../context/AppContext';
-import { resetPasswordDB } from '../services/database';
+import { QUICKMART_LOGO_URI } from '../data/quickmartLogoUri';
+import {
+  validateEmailAddress,
+  validateStrongPassword,
+  requestPreparedMobileOtp,
+} from '../services/authService';
 
 export const LoginScreen: React.FC = () => {
-  const { login, setAuthScreen, showToast, initialLoginMode } = useApp();
+  const {
+    login,
+    sendPasswordReset,
+    confirmPasswordReset,
+    setAuthScreen,
+    pendingCheckoutAfterAuth,
+    cancelAuthFlow,
+  } = useApp();
 
-  const [loginRole, setLoginRole] = useState<'customer' | 'admin'>(initialLoginMode || 'customer');
-  const [mobile, setMobile] = useState('');
-  const [adminIdentifier, setAdminIdentifier] = useState('');
+  const [customerMethod, setCustomerMethod] = useState<'email' | 'otp'>('email');
+  const [email, setEmail] = useState('');
+  const [otpMobile, setOtpMobile] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   // Forgot password modal state
   const [forgotModalVisible, setForgotModalVisible] = useState(false);
-  const [resetMobile, setResetMobile] = useState('');
-  const [newPassword, setNewPassword] = useState('');
+  const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showResetConfirmPassword, setShowResetConfirmPassword] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const handleLogin = async () => {
     setErrorMessage(null);
+    setInfoMessage(null);
 
-    if (loginRole === 'customer') {
-      const cleanMobile = mobile.replace(/\D/g, '');
-
-      if (!cleanMobile) {
-        setErrorMessage('Please enter your 10-digit mobile number.');
-        return;
+    if (customerMethod === 'otp') {
+      const res = await requestPreparedMobileOtp(otpMobile);
+      if (!res.success) {
+        setInfoMessage(res.error || 'Mobile OTP login is prepared for future activation.');
       }
-
-      if (cleanMobile.length !== 10) {
-        setErrorMessage('Mobile number must be exactly 10 digits.');
-        return;
-      }
-
-      if (!password.trim()) {
-        setErrorMessage('Please enter your account password.');
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const res = await login(cleanMobile, password);
-        if (!res.success) {
-          setErrorMessage(res.error || 'Invalid credentials. Please try again.');
-        }
-      } catch (err: any) {
-        setErrorMessage('An unexpected error occurred during login.');
-      } finally {
-        setLoading(false);
-      }
-    } else {
-      const cleanId = adminIdentifier.trim();
-
-      if (!cleanId) {
-        setErrorMessage('Please enter your Admin Email or Mobile number.');
-        return;
-      }
-
-      if (!password.trim()) {
-        setErrorMessage('Please enter your Admin password.');
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const res = await login(cleanId, password);
-        if (!res.success) {
-          setErrorMessage(res.error || 'Invalid admin credentials. Access denied.');
-        }
-      } catch (err: any) {
-        setErrorMessage('An unexpected error occurred during admin login.');
-      } finally {
-        setLoading(false);
-      }
-    }
-  };
-
-  const fillDemoCredentials = () => {
-    setLoginRole('customer');
-    setMobile('9876543210');
-    setPassword('Password123');
-    setErrorMessage(null);
-    showToast('Demo customer credentials filled!');
-  };
-
-  const fillDemoAdmin = () => {
-    setLoginRole('admin');
-    setAdminIdentifier('admin@quickmart.com');
-    setPassword('Admin@123');
-    setErrorMessage(null);
-    showToast('🛡️ Admin credentials filled!');
-  };
-
-  const handleResetPassword = async () => {
-    const clean = resetMobile.replace(/\D/g, '');
-    if (clean.length !== 10) {
-      Alert.alert('Invalid Mobile', 'Please enter a valid 10-digit registered mobile number.');
       return;
     }
-    if (newPassword.length < 6) {
-      Alert.alert('Weak Password', 'New password must be at least 6 characters.');
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !validateEmailAddress(cleanEmail)) {
+      setErrorMessage('Please enter a valid registered email address.');
+      return;
+    }
+
+    if (!password) {
+      setErrorMessage('Please enter your account password.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await login(cleanEmail, password, 'customer');
+      if (!res || !res.success) {
+        setErrorMessage(res?.error || 'Invalid email or password. Please try again.');
+      }
+    } catch (err: any) {
+      console.warn(
+        '[AuthDiag][LoginScreen] exception:',
+        err?.name || 'Error',
+        err?.code || 'none',
+        err?.message || ''
+      );
+      setErrorMessage('Unable to sign in right now. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Security (Phase 11): Hardcoded demo credentials and 1-tap admin auto-fill removed.
+
+  const handleResetPassword = async () => {
+    setResetFeedback(null);
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!cleanEmail || !validateEmailAddress(cleanEmail)) {
+      setResetFeedback({ type: 'error', text: 'Please enter a valid registered email address.' });
       return;
     }
 
     setResetLoading(true);
-    const res = await resetPasswordDB(clean, newPassword);
+    const res = await sendPasswordReset(cleanEmail);
     setResetLoading(false);
 
     if (res.success) {
-      Alert.alert(
-        'Password Reset Successful',
-        'Your password has been updated. You can now log in with your new password.',
-        [
-          {
-            text: 'OK',
-            onPress: () => {
-              setForgotModalVisible(false);
-              setMobile(clean);
-              setPassword(newPassword);
-            },
-          },
-        ]
-      );
+      if (__DEV__ && res.devResetToken) {
+        setResetToken(res.devResetToken);
+      }
+      setResetFeedback({
+        type: 'success',
+        text:
+          res.message ||
+          `If an account exists for ${cleanEmail}, password reset instructions have been sent.`,
+      });
     } else {
-      Alert.alert('Reset Failed', res.error || 'Mobile number not found in database.');
+      setResetFeedback({
+        type: 'error',
+        text: res.error || 'Could not process password reset right now.',
+      });
+    }
+  };
+
+  const handleConfirmResetPassword = async () => {
+    setResetFeedback(null);
+    if (!resetToken.trim()) {
+      setResetFeedback({ type: 'error', text: 'Please enter the reset code sent to your email.' });
+      return;
+    }
+    const pwCheck = validateStrongPassword(resetNewPassword);
+    if (!pwCheck.valid) {
+      setResetFeedback({
+        type: 'error',
+        text:
+          pwCheck.reason ||
+          'Password must be at least 8 characters with uppercase, lowercase, number, and special character.',
+      });
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetFeedback({ type: 'error', text: 'Passwords do not match. Please re-enter.' });
+      return;
+    }
+
+    setResetLoading(true);
+    const res = await confirmPasswordReset(resetToken.trim(), resetNewPassword);
+    setResetLoading(false);
+
+    if (res.success) {
+      setResetToken('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetStep('request');
+      setForgotModalVisible(false);
+      setInfoMessage(res.message || 'Your password has been updated. Please log in with your new password.');
+    } else {
+      setResetFeedback({
+        type: 'error',
+        text: res.error || 'Invalid or expired reset code. Please request a new one.',
+      });
     }
   };
 
@@ -155,104 +178,69 @@ export const LoginScreen: React.FC = () => {
       >
         {/* Brand Header */}
         <View style={styles.brandHeader}>
-          <View style={styles.logoBadge}>
-            <Icon name="flash" size={28} color="#059669" />
-          </View>
-          <Text style={styles.brandTitle}>MyGroceries</Text>
+          <Image
+            source={{ uri: QUICKMART_LOGO_URI }}
+            style={{ width: 92, height: 92, borderRadius: 20, marginBottom: 8 }}
+            resizeMode="contain"
+          />
+          <Text style={styles.brandTitle}>QuickMart</Text>
           <Text style={styles.brandSubtitle}>
-            Fresh Groceries & Essentials Delivered in 10 Minutes
+            Everything You Need, Just a Tap Away.
           </Text>
         </View>
 
-        {/* Role Switcher: Customer vs Store Admin */}
-        <View style={styles.roleSwitcherContainer}>
-          <TouchableOpacity
-            style={[
-              styles.roleSwitcherTab,
-              loginRole === 'customer' && styles.roleSwitcherTabActive,
-            ]}
-            onPress={() => {
-              setLoginRole('customer');
-              setErrorMessage(null);
-            }}
-            activeOpacity={0.8}
-          >
-            <Icon
-              name="person"
-              size={16}
-              color={loginRole === 'customer' ? '#059669' : '#6B7280'}
-            />
-            <Text
-              style={[
-                styles.roleSwitcherText,
-                loginRole === 'customer' && styles.roleSwitcherTextActive,
-              ]}
-            >
-              Customer Login
+        {pendingCheckoutAfterAuth && (
+          <View style={styles.infoBox}>
+            <Icon name="cart-outline" size={18} color="#059669" />
+            <Text style={styles.infoText}>
+              Your cart items are saved — log in to return straight to checkout.
             </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.roleSwitcherTab,
-              loginRole === 'admin' && styles.roleSwitcherTabAdminActive,
-            ]}
-            onPress={() => {
-              setLoginRole('admin');
-              setErrorMessage(null);
-            }}
-            activeOpacity={0.8}
-          >
-            <Icon
-              name="shield-checkmark"
-              size={16}
-              color={loginRole === 'admin' ? '#FFFFFF' : '#6B7280'}
-            />
-            <Text
-              style={[
-                styles.roleSwitcherText,
-                loginRole === 'admin' && styles.roleSwitcherTextAdminActive,
-              ]}
-            >
-              Store Admin
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 1-Tap Demo Account Helper */}
-        {loginRole === 'admin' ? (
-          <TouchableOpacity
-            style={styles.adminDemoBanner}
-            onPress={fillDemoAdmin}
-            activeOpacity={0.8}
-          >
-            <View style={styles.adminShieldBadge}>
-              <Icon name="shield-checkmark" size={18} color="#FFFFFF" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.adminDemoTitle}>1-Tap Store Admin Credentials</Text>
-              <Text style={styles.adminDemoText}>
-                admin@quickmart.com • Pass: Admin@123
-              </Text>
-            </View>
-            <Text style={styles.adminDemoAction}>Auto Fill</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={styles.demoBanner}
-            onPress={fillDemoCredentials}
-            activeOpacity={0.8}
-          >
-            <Icon name="sparkles" size={18} color="#D97706" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.demoBannerTitle}>Quick 1-Tap Customer Demo</Text>
-              <Text style={styles.demoBannerText}>
-                Mobile: 9876543210 • Pass: Password123
-              </Text>
-            </View>
-            <Text style={styles.demoBannerAction}>Auto Fill</Text>
-          </TouchableOpacity>
+          </View>
         )}
+
+        {/* Customer Method Sub-Switch: Email & Password vs Mobile OTP (Prepared) */}
+        <View style={styles.methodRow}>
+            <TouchableOpacity
+              style={[
+                styles.methodPill,
+                customerMethod === 'email' && styles.methodPillActive,
+              ]}
+              onPress={() => {
+                setCustomerMethod('email');
+                setErrorMessage(null);
+                setInfoMessage(null);
+              }}
+            >
+              <Text
+                style={[
+                  styles.methodPillText,
+                  customerMethod === 'email' && styles.methodPillTextActive,
+                ]}
+              >
+                Email & Password
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.methodPill,
+                customerMethod === 'otp' && styles.methodPillActive,
+              ]}
+              onPress={() => {
+                setCustomerMethod('otp');
+                setErrorMessage(null);
+                setInfoMessage(null);
+              }}
+            >
+              <Text
+                style={[
+                  styles.methodPillText,
+                  customerMethod === 'otp' && styles.methodPillTextActive,
+                ]}
+              >
+                Mobile OTP (Soon)
+              </Text>
+            </TouchableOpacity>
+          </View>
 
         {/* Error Alert Box */}
         {errorMessage && (
@@ -262,143 +250,151 @@ export const LoginScreen: React.FC = () => {
           </View>
         )}
 
+        {/* Info Box (e.g. Mobile OTP Spark-Safe notice) */}
+        {infoMessage && (
+          <View style={styles.infoBox}>
+            <Icon name="shield-checkmark" size={18} color="#059669" />
+            <Text style={styles.infoText}>{infoMessage}</Text>
+          </View>
+        )}
+
         {/* Form Inputs */}
         <View style={styles.form}>
-          {loginRole === 'customer' ? (
-            /* Customer Mobile Input */
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Registered Mobile Number</Text>
-              <View style={styles.inputContainer}>
-                <View style={styles.countryCode}>
-                  <Text style={styles.countryCodeText}>+91</Text>
+          {customerMethod === 'otp' ? (
+            <>
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Mobile Number (Prepared for Future OTP)</Text>
+                <View style={styles.inputContainer}>
+                  <View style={styles.countryCode}>
+                    <Text style={styles.countryCodeText}>+91</Text>
+                  </View>
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="10-digit mobile number"
+                    placeholderTextColor="#9CA3AF"
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                    value={otpMobile}
+                    onChangeText={(text) => {
+                      setOtpMobile(text.replace(/\D/g, ''));
+                      if (infoMessage) setInfoMessage(null);
+                    }}
+                  />
                 </View>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="10-digit mobile number"
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="phone-pad"
-                  maxLength={10}
-                  value={mobile}
-                  onChangeText={(text) => {
-                    setMobile(text.replace(/\D/g, ''));
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                />
-                {mobile.length === 10 && (
-                  <Icon name="checkmark-circle" size={20} color="#10B981" />
-                )}
               </View>
-            </View>
-          ) : (
-            /* Admin Email / Mobile Input */
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Admin Email or Mobile</Text>
-              <View style={styles.inputContainer}>
-                <Icon name="person" size={20} color="#059669" style={styles.inputIcon} />
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="admin@quickmart.com or 9999999999"
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  value={adminIdentifier}
-                  onChangeText={(text) => {
-                    setAdminIdentifier(text);
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                />
-                {adminIdentifier.length > 3 && (
-                  <Icon name="shield-checkmark" size={18} color="#059669" />
-                )}
-              </View>
-            </View>
-          )}
-
-          {/* Password Input */}
-          <View style={styles.inputGroup}>
-            <View style={styles.passwordLabelRow}>
-              <Text style={styles.inputLabel}>
-                {loginRole === 'admin' ? 'Admin Password' : 'Password'}
-              </Text>
-              {loginRole === 'customer' && (
-                <TouchableOpacity
-                  onPress={() => {
-                    setResetMobile(mobile);
-                    setForgotModalVisible(true);
-                  }}
-                >
-                  <Text style={styles.forgotText}>Forgot Password?</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            <View style={styles.inputContainer}>
-              <Icon name="lock-closed-outline" size={20} color="#9CA3AF" style={styles.inputIcon} />
-              <TextInput
-                style={styles.textInput}
-                placeholder={loginRole === 'admin' ? 'Enter admin password' : 'Enter your password'}
-                placeholderTextColor="#9CA3AF"
-                secureTextEntry={!showPassword}
-                value={password}
-                onChangeText={(text) => {
-                  setPassword(text);
-                  if (errorMessage) setErrorMessage(null);
-                }}
-              />
               <TouchableOpacity
-                onPress={() => setShowPassword(!showPassword)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.submitButton}
+                onPress={handleLogin}
+                activeOpacity={0.85}
               >
-                <Icon
-                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                  size={20}
-                  color="#6B7280"
-                />
+                <Text style={styles.submitButtonText}>Request OTP (Coming Soon)</Text>
               </TouchableOpacity>
-            </View>
-          </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Email Address</Text>
+                <View style={styles.inputContainer}>
+                  <Icon name="chatbubble" size={18} color="#9CA3AF" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="you@example.com"
+                    placeholderTextColor="#9CA3AF"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={email}
+                    onChangeText={(text) => {
+                      setEmail(text);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                  />
+                </View>
+              </View>
 
-          {/* Login Button */}
-          <TouchableOpacity
-            style={[
-              styles.submitButton,
-              loginRole === 'admin' && styles.adminSubmitButton,
-              loading && styles.buttonDisabled,
-            ]}
-            onPress={handleLogin}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <>
-                <Text style={styles.submitButtonText}>
-                  {loginRole === 'admin' ? 'Access Admin Hub' : 'Log In'}
-                </Text>
-                <Icon
-                  name={loginRole === 'admin' ? 'shield-checkmark' : 'arrow-forward'}
-                  size={18}
-                  color="#FFFFFF"
-                />
-              </>
-            )}
-          </TouchableOpacity>
+              {/* Password Input */}
+              <View style={styles.inputGroup}>
+                <View style={styles.passwordLabelRow}>
+                  <Text style={styles.inputLabel}>Password</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setResetEmail(email);
+                      setResetStep('request');
+                      setResetFeedback(null);
+                      setForgotModalVisible(true);
+                    }}
+                  >
+                    <Text style={styles.forgotText}>Forgot Password?</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.inputContainer}>
+                  <Icon name="lock-closed-outline" size={20} color="#9CA3AF" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="Enter your password"
+                    placeholderTextColor="#9CA3AF"
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    value={password}
+                    onChangeText={(text) => {
+                      setPassword(text);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(!showPassword)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <Icon
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color="#6B7280"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Login Button */}
+              <TouchableOpacity
+                style={[
+                  styles.submitButton,
+                  loading && styles.buttonDisabled,
+                ]}
+                onPress={handleLogin}
+                disabled={loading}
+                activeOpacity={0.85}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <>
+                    <Text style={styles.submitButtonText}>Log In</Text>
+                    <Icon
+                      name="arrow-forward"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </>
+                )}
+              </TouchableOpacity>
+            </>
+          )}
 
           {/* Skip / Guest button */}
           <TouchableOpacity
             style={styles.guestButton}
-            onPress={() => setAuthScreen(null)}
+            onPress={cancelAuthFlow}
             activeOpacity={0.7}
           >
-            <Text style={styles.guestButtonText}>Continue as Guest</Text>
+            <Text style={styles.guestButtonText}>Continue Shopping as Guest</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Sign Up Link */}
+        {/* Create Account Link */}
         <View style={styles.switchAuthRow}>
           <Text style={styles.switchAuthText}>Don't have an account yet? </Text>
           <TouchableOpacity onPress={() => setAuthScreen('register')}>
-            <Text style={styles.switchAuthHighlight}>Sign Up</Text>
+            <Text style={styles.switchAuthHighlight}>Create Account</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -419,43 +415,169 @@ export const LoginScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
             <Text style={styles.modalSubtitle}>
-              Enter your registered mobile number and set a new password.
+              {resetStep === 'request'
+                ? 'Enter your registered email address and we will help you reset your password.'
+                : 'Enter your reset code and choose a new strong password.'}
             </Text>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Mobile Number</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="10-digit mobile"
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={resetMobile}
-                onChangeText={(t) => setResetMobile(t.replace(/\D/g, ''))}
-              />
-            </View>
+            {resetFeedback && (
+              <View
+                style={[
+                  styles.errorBox,
+                  resetFeedback.type === 'success' && {
+                    backgroundColor: '#ECFDF5',
+                    borderColor: '#A7F3D0',
+                  },
+                ]}
+              >
+                <Icon
+                  name={resetFeedback.type === 'success' ? 'checkmark-circle' : 'alert-circle'}
+                  size={18}
+                  color={resetFeedback.type === 'success' ? '#059669' : '#DC2626'}
+                />
+                <Text
+                  style={[
+                    styles.errorText,
+                    resetFeedback.type === 'success' && { color: '#065F46' },
+                  ]}
+                >
+                  {resetFeedback.text}
+                </Text>
+              </View>
+            )}
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>New Password (min 6 chars)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="Enter new password"
-                secureTextEntry
-                value={newPassword}
-                onChangeText={setNewPassword}
-              />
-            </View>
+            {resetStep === 'request' ? (
+              <>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Registered Email Address</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    placeholder="you@example.com"
+                    placeholderTextColor="#9CA3AF"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={resetEmail}
+                    onChangeText={(t) => {
+                      setResetEmail(t);
+                      if (resetFeedback) setResetFeedback(null);
+                    }}
+                  />
+                </View>
 
-            <TouchableOpacity
-              style={styles.modalSubmitBtn}
-              onPress={handleResetPassword}
-              disabled={resetLoading}
-            >
-              {resetLoading ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.modalSubmitText}>Save New Password</Text>
-              )}
-            </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalSubmitBtn, resetLoading && styles.buttonDisabled]}
+                  onPress={handleResetPassword}
+                  disabled={resetLoading}
+                >
+                  {resetLoading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.modalSubmitText}>Request Password Reset</Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.modalSecondaryBtn}
+                  onPress={() => {
+                    setResetFeedback(null);
+                    setResetStep('confirm');
+                  }}
+                >
+                  <Text style={styles.modalSecondaryText}>Have a reset code? Enter New Password</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Reset Code</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    placeholder="Paste reset code"
+                    placeholderTextColor="#9CA3AF"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={resetToken}
+                    onChangeText={(t) => {
+                      setResetToken(t);
+                      if (resetFeedback) setResetFeedback(null);
+                    }}
+                  />
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>New Password</Text>
+                  <View style={styles.inputContainer}>
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="Min 8 chars (A-z, 0-9, @#$)"
+                      placeholderTextColor="#9CA3AF"
+                      secureTextEntry={!showResetPassword}
+                      autoCapitalize="none"
+                      value={resetNewPassword}
+                      onChangeText={(t) => {
+                        setResetNewPassword(t);
+                        if (resetFeedback) setResetFeedback(null);
+                      }}
+                    />
+                    <TouchableOpacity onPress={() => setShowResetPassword(!showResetPassword)}>
+                      <Icon
+                        name={showResetPassword ? 'eye-off-outline' : 'eye-outline'}
+                        size={18}
+                        color="#6B7280"
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Confirm New Password</Text>
+                  <View style={styles.inputContainer}>
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="Re-enter new password"
+                      placeholderTextColor="#9CA3AF"
+                      secureTextEntry={!showResetConfirmPassword}
+                      autoCapitalize="none"
+                      value={resetConfirmPassword}
+                      onChangeText={(t) => {
+                        setResetConfirmPassword(t);
+                        if (resetFeedback) setResetFeedback(null);
+                      }}
+                    />
+                    <TouchableOpacity onPress={() => setShowResetConfirmPassword(!showResetConfirmPassword)}>
+                      <Icon
+                        name={showResetConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                        size={18}
+                        color="#6B7280"
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.modalSubmitBtn, resetLoading && styles.buttonDisabled]}
+                  onPress={handleConfirmResetPassword}
+                  disabled={resetLoading}
+                >
+                  {resetLoading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.modalSubmitText}>Update Password</Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.modalSecondaryBtn}
+                  onPress={() => {
+                    setResetFeedback(null);
+                    setResetStep('request');
+                  }}
+                >
+                  <Text style={styles.modalSecondaryText}>Back to Email Step</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </View>
       </Modal>
@@ -471,22 +593,22 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 36,
+    paddingTop: 32,
     paddingBottom: 40,
     justifyContent: 'center',
   },
   brandHeader: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   logoBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
+    width: 60,
+    height: 60,
+    borderRadius: 18,
     backgroundColor: '#ECFDF5',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: '#A7F3D0',
   },
@@ -504,23 +626,12 @@ const styles = StyleSheet.create({
     maxWidth: 280,
     lineHeight: 18,
   },
-  demoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 20,
-    gap: 10,
-  },
   roleSwitcherContainer: {
     flexDirection: 'row',
     backgroundColor: '#F3F4F6',
     borderRadius: 14,
     padding: 4,
-    marginBottom: 16,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
@@ -535,18 +646,10 @@ const styles = StyleSheet.create({
   },
   roleSwitcherTabActive: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
     elevation: 2,
   },
   roleSwitcherTabAdminActive: {
     backgroundColor: '#064E3B',
-    shadowColor: '#064E3B',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
     elevation: 2,
   },
   roleSwitcherText: {
@@ -560,6 +663,32 @@ const styles = StyleSheet.create({
   roleSwitcherTextAdminActive: {
     color: '#FFFFFF',
   },
+  methodRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  methodPill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1.2,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+    alignItems: 'center',
+  },
+  methodPillActive: {
+    borderColor: '#10B981',
+    backgroundColor: '#ECFDF5',
+  },
+  methodPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#6B7280',
+  },
+  methodPillTextActive: {
+    color: '#059669',
+  },
   adminDemoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -568,7 +697,7 @@ const styles = StyleSheet.create({
     borderColor: '#A7F3D0',
     borderRadius: 14,
     padding: 12,
-    marginBottom: 20,
+    marginBottom: 16,
     gap: 10,
   },
   adminShieldBadge: {
@@ -600,28 +729,6 @@ const styles = StyleSheet.create({
   },
   adminSubmitButton: {
     backgroundColor: '#064E3B',
-    shadowColor: '#064E3B',
-  },
-  demoBannerTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#92400E',
-  },
-  demoBannerText: {
-    fontSize: 11,
-    color: '#B45309',
-    marginTop: 1,
-  },
-  demoBannerAction: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#059669',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#10B981',
   },
   errorBox: {
     flexDirection: 'row',
@@ -631,7 +738,7 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
     borderRadius: 12,
     padding: 12,
-    marginBottom: 18,
+    marginBottom: 14,
     gap: 8,
   },
   errorText: {
@@ -640,11 +747,28 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
   },
+  infoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  infoText: {
+    color: '#065F46',
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
   form: {
-    marginBottom: 20,
+    marginBottom: 16,
   },
   inputGroup: {
-    marginBottom: 16,
+    marginBottom: 15,
   },
   inputLabel: {
     fontSize: 13,
@@ -701,10 +825,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 8,
     gap: 8,
-    shadowColor: '#059669',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
     elevation: 3,
   },
   buttonDisabled: {
@@ -730,7 +850,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 6,
   },
   switchAuthText: {
     fontSize: 13,
@@ -751,10 +871,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
     elevation: 8,
   },
   modalHeader: {
@@ -771,7 +887,7 @@ const styles = StyleSheet.create({
   modalSubtitle: {
     fontSize: 12,
     color: '#6B7280',
-    marginBottom: 16,
+    marginBottom: 14,
     lineHeight: 16,
   },
   modalInput: {
@@ -796,5 +912,15 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  modalSecondaryBtn: {
+    marginTop: 12,
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  modalSecondaryText: {
+    color: '#059669',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
