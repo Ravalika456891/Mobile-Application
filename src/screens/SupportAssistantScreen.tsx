@@ -68,6 +68,7 @@ export const SupportAssistantScreen: React.FC = () => {
     supportTickets,
     customerReviews,
     submitSupportTicket,
+    openPolicy,
     supportInitialTab,
     setSupportInitialTab,
     pendingProductRequestQuery,
@@ -416,6 +417,24 @@ export const SupportAssistantScreen: React.FC = () => {
                     <Text style={styles.ticketMeta}>{topic.answer}</Text>
                   </View>
                 ))}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E5E7EB' }}>
+                {(
+                  [
+                    { label: 'Refund & Return', slug: 'refund-and-return-policy' },
+                    { label: 'Cancellation', slug: 'order-cancellation-policy' },
+                    { label: 'Contact Us', slug: 'contact-and-support' },
+                    { label: 'Grievance', slug: 'grievance-redressal' },
+                  ] as const
+                ).map((link) => (
+                  <TouchableOpacity
+                    key={link.slug}
+                    onPress={() => openPolicy(link.slug)}
+                    style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#065F46' }}>{link.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
           </ScrollView>
 

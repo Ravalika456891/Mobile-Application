@@ -7,7 +7,8 @@ export type QuickMartEmailTemplateKey =
   | 'order_dispatched'
   | 'order_delivered'
   | 'support_update'
-  | 'admin_alert';
+  | 'admin_alert'
+  | 'low_stock_alert';
 
 function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -117,6 +118,17 @@ export function renderQuickMartEmail(
       bodyLines = [
         summary || 'A new operational event requires administrator attention.',
         orderNumber ? `Order Ref: #${orderNumber}` : '',
+      ].filter(Boolean);
+      break;
+    case 'low_stock_alert':
+      subject = `[QuickMart Inventory] Low Stock Alert — ${escapeHtml(data.productName || data.sku || 'Item')}`;
+      heading = 'Low stock warning';
+      bodyLines = [
+        `Product: ${escapeHtml(data.productName || 'Catalog item')}`,
+        data.sku ? `SKU: ${escapeHtml(data.sku)}` : '',
+        typeof data.availableQty === 'number' ? `Available Stock: ${data.availableQty}` : '',
+        typeof data.threshold === 'number' ? `Low-Stock Threshold: ${data.threshold}` : '',
+        summary || 'Review replenishment in the Admin Portal inventory console.',
       ].filter(Boolean);
       break;
   }

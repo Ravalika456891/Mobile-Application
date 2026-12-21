@@ -57,9 +57,13 @@ console.log('PASS [4/5] Zero fabricated business details in policy drafts');
 const profileSrc = fs.readFileSync(path.join(__dirname, '../src/screens/ProfileScreen.tsx'), 'utf8');
 const checkoutSrc = fs.readFileSync(path.join(__dirname, '../src/components/CheckoutModal.tsx'), 'utf8');
 const appSrc = fs.readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+const registerSrc = fs.readFileSync(path.join(__dirname, '../src/screens/RegisterScreen.tsx'), 'utf8');
+const supportSrc = fs.readFileSync(path.join(__dirname, '../src/screens/SupportAssistantScreen.tsx'), 'utf8');
+assert.ok(registerSrc.includes("openPolicy('terms-and-conditions')") && registerSrc.includes("openPolicy('privacy-policy')"), 'Missing tappable policy links in RegisterScreen');
+assert.ok(supportSrc.includes('openPolicy(link.slug)'), 'Missing policy quick-links in SupportAssistantScreen');
 assert.ok(profileSrc.includes('Legal &amp; Policies'), 'Missing Legal & Policies section in ProfileScreen');
 assert.ok(checkoutSrc.includes('openPolicy('), 'Missing policy links in CheckoutModal');
 assert.ok(appSrc.includes('<WebFooter'), 'Missing WebFooter in App.tsx');
-console.log('PASS [5/5] Policy links wired into Account, Checkout & Web Footer');
+console.log('PASS [5/5] Policy links wired into Account, Register, Help & Support, Checkout & Web Footer');
 
 console.log('\nALL 5/5 POLICY INTEGRATION CHECKS PASSED');

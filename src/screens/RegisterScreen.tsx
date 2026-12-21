@@ -18,6 +18,7 @@ export const RegisterScreen: React.FC = () => {
   const {
     register,
     setAuthScreen,
+    openPolicy,
     pendingCheckoutAfterAuth,
     cancelAuthFlow,
   } = useApp();
@@ -274,7 +275,26 @@ export const RegisterScreen: React.FC = () => {
               {agreeTerms && <Icon name="checkmark-circle" size={16} color="#FFFFFF" />}
             </View>
             <Text style={styles.termsText}>
-              I agree to QuickMart Terms & Conditions and Privacy Policy
+              I agree to QuickMart{' '}
+              <Text
+                style={{ color: '#059669', fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => {
+                  setAuthScreen(null);
+                  openPolicy('terms-and-conditions');
+                }}
+              >
+                Terms &amp; Conditions
+              </Text>{' '}
+              and{' '}
+              <Text
+                style={{ color: '#059669', fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => {
+                  setAuthScreen(null);
+                  openPolicy('privacy-policy');
+                }}
+              >
+                Privacy Policy
+              </Text>
             </Text>
           </TouchableOpacity>
 

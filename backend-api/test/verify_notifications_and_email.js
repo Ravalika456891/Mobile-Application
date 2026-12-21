@@ -36,7 +36,7 @@ async function main() {
   let staffId = null;
 
   try {
-    // 1. All 9 email templates render with escaping & secret redaction
+    // 1. All 10 email templates render with escaping & secret redaction
     const templates = [
       'welcome',
       'email_verification',
@@ -47,6 +47,7 @@ async function main() {
       'order_delivered',
       'support_update',
       'admin_alert',
+      'low_stock_alert',
     ];
     for (const tpl of templates) {
       const rendered = renderQuickMartEmail(tpl, {
@@ -62,7 +63,7 @@ async function main() {
       assert.ok(!rendered.html.includes('SuperSecret123'), `Template ${tpl} leaked password value`);
       assert.ok(rendered.text && rendered.text.length > 0, `Template ${tpl} missing text fallback`);
     }
-    console.log('PASS [1/9] All 9 QuickMart HTML/text email templates escape HTML & redact secrets');
+    console.log('PASS [1/9] All 10 QuickMart HTML/text email templates escape HTML & redact secrets');
 
     // 2. Unauthenticated access rejected (401)
     const unauthCust = await http('/notifications');
@@ -130,6 +131,34 @@ async function main() {
     const list2 = await http('/notifications', { token: custToken });
     assert.strictEqual(list2.json.unreadCount, 0, 'Expected unreadCount === 0 after read-all');
     console.log('PASS [7/9] Mark single read & Mark All Read persist and reset unreadCount to 0');
+
+    // 7b. Cross-customer notification isolation: another user cannot mark customer A's notification read
+    const otherCust = await http('/auth/register', {
+      method: 'POST',
+      body: {
+        fullName: 'Other User',
+        email: `notif-other-${ts}@quickmart.local`,
+        phoneE164: `+9196${String(ts).slice(-8)}`,
+        password: pass,
+      },
+    });
+    const otherId = otherCust.json?.user?.id;
+    try {
+      const crossRead = await http(`/notifications/${encodeURIComponent(firstId)}/read`, {
+        method: 'PATCH',
+        token: otherCust.json.accessToken,
+      });
+      assert.ok([403, 404].includes(crossRead.status), `Expected 403/404 on cross-user mark read, got ${crossRead.status}`);
+      console.log(`PASS [7b] Cross-customer notification isolation enforced (${crossRead.status})`);
+    } finally {
+      if (otherId) {
+        await prisma.notificationEvent.deleteMany({ where: { userId: otherId } }).catch(() => {});
+        await prisma.customerPreference.deleteMany({ where: { userId: otherId } }).catch(() => {});
+        await prisma.userRole.deleteMany({ where: { userId: otherId } }).catch(() => {});
+        await prisma.refreshToken.deleteMany({ where: { userId: otherId } }).catch(() => {});
+        await prisma.user.deleteMany({ where: { id: otherId } }).catch(() => {});
+      }
+    }
 
     // 8. Promotional notification preference toggle persists
     const prefUpdate = await http('/notifications/preferences', {
