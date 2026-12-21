@@ -146,10 +146,12 @@ export class NotificationsService {
             dedupeKey: input.dedupeKey,
             status: policy.send ? 'queued' : policy.status,
           },
+          
         });
       }
 
       let emailStatus = 'skipped_no_template';
+      let smtpMessageId: string | null = null;
       if (policy.send && input.emailTemplate) {
         const rendered = renderQuickMartEmail(input.emailTemplate, input.templateData || {});
         const smtp = this.getSmtpStatus();
@@ -159,19 +161,28 @@ export class NotificationsService {
           emailStatus = 'awaiting_nodemailer_approval';
         } else if (!smtp.autoSendEnabled && input.category !== 'admin') {
           emailStatus = 'held_until_test_verified';
+        } else if (!input.recipientEmail) {
+          emailStatus = 'skipped_no_recipient';
         } else {
-          // Transport hook runs once nodemailer is approved & installed
-          emailStatus = 'queued_for_smtp';
+          const delivery = await this.sendEmailViaSmtp({
+            to: input.recipientEmail,
+            subject: rendered.subject,
+            html: rendered.html,
+            text: rendered.text,
+          });
+          emailStatus = delivery.status;
+          smtpMessageId = delivery.messageId || null;
         }
 
         await this.prisma.systemEvent.create({
           data: {
-            severity: 'Low',
+            severity: emailStatus === 'failed_smtp' ? 'Medium' : 'Low',
             category: 'notification',
             message: `Email [${input.emailTemplate}] ${emailStatus} (${input.eventType})`,
             metaJson: {
               eventType: input.eventType,
               emailStatus,
+              messageId: smtpMessageId,
               subject: rendered.subject,
               orderId: input.orderId || null,
               productId: input.productId || null,
@@ -302,5 +313,51 @@ export class NotificationsService {
         createdAt: l.createdAt.toISOString(),
       })),
     };
+  }
+
+  /**
+   * Sends a single email via configured SMTP (STARTTLS with strict certificate verification).
+   * Never logs SMTP passwords or App Passwords.
+   */
+  async sendEmailViaSmtp(params: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<{ sent: boolean; status: string; messageId?: string; error?: string }> {
+    const smtp = this.getSmtpStatus();
+    if (!smtp.configured || !smtp.transportInstalled) {
+      return { sent: false, status: smtp.configured ? 'awaiting_nodemailer_approval' : 'skipped_smtp_unconfigured' };
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const nodemailer = require('nodemailer');
+      const transporter = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: {
+          user: String(process.env.SMTP_USER || '').trim(),
+          pass: String(process.env.SMTP_PASS || '').trim(),
+        },
+        tls: { rejectUnauthorized: true },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+      });
+
+      const info = await transporter.sendMail({
+        from: String(process.env.SMTP_FROM || '').trim(),
+        to: params.to.trim(),
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      });
+
+      return { sent: true, status: 'sent', messageId: info?.messageId };
+    } catch (err: any) {
+      const code = String(err?.code || 'SMTP_ERROR');
+      return { sent: false, status: 'failed_smtp', error: code };
+    }
   }
 }
