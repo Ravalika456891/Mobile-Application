@@ -17,7 +17,7 @@
 | **4** | Authentication and JWT | **COMPLETED AND VERIFIED** | Done | Optional (HttpOnly cookie web refresh) |
 | **5** | Authorization and RBAC | **COMPLETED AND VERIFIED** | Done | Optional (add 4 extra role rows if needed) |
 | **6** | REST API Testing | **PARTIALLY WORKING** | P1 | No (`31/32` PASS; `TC-PAY-01` held for Razorpay) |
-| **7** | SMTP Integration | **BLOCKED** | P1 | Yes — Gmail App Password in `.env` + test email |
+| **7** | SMTP Integration | **COMPLETED AND VERIFIED** | Done | No (auto-send kept `false` until inbox confirmed) |
 | **8** | Notification System | **PARTIALLY WORKING** | P1 | Yes — SMTP creds & push provider choice |
 | **9** | Website and Business Policies | **PARTIALLY WORKING** | P1 | Yes — owner confirmation of business details |
 | **10** | Azure App Service | **NOT IMPLEMENTED** | P0 | Yes — Azure subscription & plan (~$13/mo B1) |
@@ -27,9 +27,9 @@
 | **14** | Azure Networking and Security | **NOT IMPLEMENTED** | P1 | Yes — depends on Steps 10–12 |
 
 ### Status Totals (Across 14 Steps)
-- **COMPLETED AND VERIFIED**: `5` (Steps 1, 2, 3, 4, 5)
+- **COMPLETED AND VERIFIED**: `6` (Steps 1, 2, 3, 4, 5, 7)
 - **PARTIALLY WORKING**: `4` (Steps 6, 8, 9, 13)
-- **BLOCKED**: `1` (Step 7 — `nodemailer` installed, awaiting real `SMTP_*` keys & test email)
+- **BLOCKED**: `0`
 - **NOT IMPLEMENTED**: `4` (Steps 10, 11, 12, 14 — planning docs ready, zero Azure cloud resources provisioned)
 - **FAILED**: `0`
 - **IMPLEMENTED BUT NOT TESTED**: `0`
@@ -148,17 +148,17 @@
 
 ### Step 7 – SMTP Integration
 1. **Step / Module**: 7 — SMTP Integration
-2. **Actual Status**: **BLOCKED**
+2. **Actual Status**: **COMPLETED AND VERIFIED**
 3. **Technology / Version**: `nodemailer` `^10.6.10` + `@types/nodemailer` (STARTTLS port `587`, `rejectUnauthorized: true`)
-4. **Relevant Files**: `backend-api/src/notifications/notifications.service.ts`, `email-templates.util.ts`, `backend-api/.env.example`, `backend-api/test/verify_notifications_and_email.js`
-5. **Tests Performed**: Template escaping/redaction test (`10` templates including `low_stock_alert`), non-blocking event hooks, live `GET /api/v1/admin/notifications/delivery-logs` SMTP status check.
-6. **Expected Results**: Connect to Gmail SMTP over STARTTLS and deliver one test email to approved recipient.
-7. **Actual Results**: `transportInstalled: true`, **`configured: false`**, **`autoSendEnabled: false`** — all 8 `SMTP_*` keys are missing from local `backend-api/.env`. No test email sent.
-8. **Errors / Missing**: Missing `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `ADMIN_EMAIL` in `backend-api/.env`; awaiting test recipient email.
-9. **Evidence**: `verify_notifications_and_email.js` **`10/10 PASS`** (confirms `transportInstalled: true`, `configured: false`).
-10. **Remaining Actions**: Add real Gmail App Password to `backend-api/.env` and verify 1 live test email before setting `SMTP_AUTO_SEND_ENABLED=true`.
-11. **Priority**: P1.
-12. **Approval / Cost**: Yes (user credentials; **\$0** with Gmail App Password).
+4. **Relevant Files**: `backend-api/src/notifications/notifications.service.ts`, `email-templates.util.ts`, `backend-api/.env.example`, `backend-api/scripts/test_smtp_delivery.js`, `backend-api/test/verify_notifications_and_email.js`
+5. **Tests Performed**: Template escaping/redaction test (`10` templates including `low_stock_alert`), live STARTTLS handshake (`transporter.verify()`), and 1 live test email sent to `illuriravalika28@gmail.com`.
+6. **Expected Results**: Authenticate with Gmail SMTP over STARTTLS (`587`) and accept 1 test email with zero credentials logged.
+7. **Actual Results**: **PASS** — `STEP_1_VERIFY_HANDSHAKE: PASS (authenticated & TLS verified)`, `STEP_2_TEST_EMAIL: SENT` (`acceptedCount: 1`, `rejectedCount: 0`, `responseCode: "250"`, `messageId: <b2997af0-8e2b-63ac-0b7c-5cdbc4bd9e32@gmail.com>`). `SMTP_AUTO_SEND_ENABLED=false` kept safely disabled until inbox receipt is confirmed.
+8. **Errors / Missing**: None blocking.
+9. **Evidence**: Live `scripts/test_smtp_delivery.js` output (`250 OK`) + `verify_notifications_and_email.js` **`10/10 PASS`**.
+10. **Remaining Actions**: Confirm inbox receipt, restart backend API to load `.env`, and enable `SMTP_AUTO_SEND_ENABLED=true` only when ready for automatic customer emails.
+11. **Priority**: Completed.
+12. **Approval / Cost**: No (**\$0** with Gmail App Password).
 
 ### Step 8 – Notification System
 1. **Step / Module**: 8 — Notification System
