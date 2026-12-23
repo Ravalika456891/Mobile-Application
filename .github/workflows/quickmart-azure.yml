@@ -6,6 +6,7 @@ on:
       - azure-backend-staging
     paths:
       - 'backend-api/**'
+      - '.github/workflows/quickmart-azure.yml'
   workflow_dispatch:
 
 jobs:
