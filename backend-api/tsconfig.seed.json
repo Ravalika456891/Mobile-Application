@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "./dist",
+    "rootDir": ".",
+    "incremental": false
+  },
+  "include": ["prisma/seed.ts", "src/common/money.util.ts"],
+  "exclude": ["node_modules", "dist", "test"]
+}

@@ -36,7 +36,11 @@ jobs:
         working-directory: backend-api
         run: |
           npm run build
+          npm run build:seed
           test -f dist/main.js
+          test -f dist/prisma/seed.js
+          test -f dist/src/common/money.util.js
+          test -f prisma/data/catalogSnapshot.json
 
       - name: Package backend
         working-directory: backend-api
