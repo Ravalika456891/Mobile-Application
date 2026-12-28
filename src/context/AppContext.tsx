@@ -446,6 +446,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return PRODUCTS.find((p) => p.id === '101' || p.name === 'Apple') || null;
   });
 
+  // Non-blocking Azure / NestJS REST API catalog hydration (runs when EXPO_PUBLIC_API_BASE_URL is configured)
+  useEffect(() => {
+    if (!isBackendConfigured()) return;
+    let cancelled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    Promise.all([
+      QuickMartBackendApi.getCategories(controller?.signal).catch(() => null),
+      QuickMartBackendApi.getProducts({ limit: 100 }, controller?.signal, 8000).catch(() => null),
+    ]).then(([catRes, prodRes]) => {
+      if (cancelled) return;
+      if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
+        setCategories((prev) => {
+          const map = new Map<string, Category>();
+          for (const c of prev) map.set(String(c.id), c);
+          for (const rc of catRes.data as any[]) {
+            if (!rc?.id) continue;
+            const id = String(rc.id);
+            const existing = map.get(id);
+            const subs = Array.isArray(rc.subcategories)
+              ? rc.subcategories.map((s: any) => (typeof s === 'string' ? s : String(s?.name || ''))).filter(Boolean)
+              : [];
+            map.set(id, {
+              ...(existing || ({} as Category)),
+              id: id as CategoryId,
+              name: String(rc.name || existing?.name || id),
+              image: rc.image || existing?.image || '',
+              subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
+            } as Category);
+          }
+          return Array.from(map.values());
+        });
+      }
+
+      if (prodRes?.ok && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
+        setProducts((prev) => {
+          const map = new Map<string, Product>();
+          for (const p of prev) map.set(String(p.id), p);
+          for (const rp of prodRes.data as any[]) {
+            if (!rp?.id) continue;
+            const id = String(rp.id);
+            const existing = map.get(id);
+            const primaryVar = Array.isArray(rp.variants) && rp.variants.length > 0 ? rp.variants[0] : null;
+            const price =
+              typeof primaryVar?.pricePaise === 'number'
+                ? primaryVar.pricePaise / 100
+                : existing?.price ?? 0;
+            const originalPrice =
+              typeof primaryVar?.mrpPaise === 'number'
+                ? primaryVar.mrpPaise / 100
+                : existing?.originalPrice ?? price;
+            const totalStock = Array.isArray(rp.variants)
+              ? rp.variants.reduce((acc: number, v: any) => acc + Number(v?.availableStock ?? v?.stockCount ?? 0), 0)
+              : existing?.stockCount ?? 25;
+            map.set(id, {
+              ...(existing || ({} as Product)),
+              id,
+              name: String(rp.name || existing?.name || id),
+              category: String(rp.categoryId || existing?.category || 'fruits-vegetables') as CategoryId,
+              brand: rp.brand ?? existing?.brand,
+              description: rp.description ?? existing?.description ?? '',
+              image: rp.image || existing?.image || '',
+              weightOrSize: String(primaryVar?.weightLabel || existing?.weightOrSize || '1 pack'),
+              price,
+              originalPrice,
+              stockCount: totalStock,
+              inStock: totalStock > 0 || existing?.inStock !== false,
+            } as Product);
+          }
+          return Array.from(map.values());
+        });
+        setServerDataSource('QuickMart Backend API (Azure / NestJS)');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, []);
+
   const syncData = useCallback(async () => {
     try {
       setFirebaseStatus('Loading');
