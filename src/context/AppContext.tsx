@@ -158,7 +158,9 @@ import {
 import {
   clearAuthTokensSecure,
   getAuthTokensSecure,
+  loadLocalRecord,
   saveAuthTokensSecure,
+  saveLocalRecord,
 } from '../services/localStorageService';
 import {
   ensureBackendSessionFromFirebase,
@@ -481,6 +483,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     'idle' | 'loading' | 'synced' | 'offline-fallback'
   >('idle');
   const [catalogSyncError, setCatalogSyncError] = useState<string | null>(null);
+  const hasLiveCatalogSyncedRef = useRef<boolean>(false);
 
   const hydrateCatalogFromBackend = useCallback(async (signal?: AbortSignal) => {
     if (!isBackendConfigured()) {
@@ -643,19 +646,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const nextList = synced.length > 0 ? synced : prev;
         if (synced.length > 0) {
-          try {
-            if (typeof localStorage !== 'undefined') {
-              localStorage.setItem(
-                LAST_SYNCED_CATALOG_KEY,
-                JSON.stringify({ syncedAt: new Date().toISOString(), products: synced })
-              );
-            }
-          } catch {
-            // Non-fatal: quota exceeded or non-web runtime
-          }
+          saveLocalRecord(LAST_SYNCED_CATALOG_KEY, {
+            syncedAt: new Date().toISOString(),
+            products: synced,
+          }).catch(() => {});
         }
         return nextList;
       });
+      hasLiveCatalogSyncedRef.current = true;
       setCatalogSyncState('synced');
       setCatalogSyncError(null);
       setServerDataSource(`QuickMart Backend API (${prodRes.data.length} live products)`);
@@ -669,9 +667,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!isBackendConfigured()) return;
+    let cancelled = false;
+    // Hydrate cross-platform last-known-good Azure snapshot on native Android/iOS (and web fallback)
+    loadLocalRecord<{ syncedAt?: string; products?: Product[] }>(LAST_SYNCED_CATALOG_KEY)
+      .then((cached) => {
+        if (cancelled || !cached || !Array.isArray(cached.products) || cached.products.length === 0) {
+          return;
+        }
+        const safeCached = cached.products.filter(
+          (p: any) => p && p.id && p.isActive !== false && !isDeactivatedProductId(p.id)
+        );
+        if (safeCached.length > 0 && !hasLiveCatalogSyncedRef.current) {
+          setProducts(safeCached);
+        }
+      })
+      .catch(() => {});
+
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     hydrateCatalogFromBackend(controller?.signal).catch(() => {});
     return () => {
+      cancelled = true;
       controller?.abort();
     };
   }, [hydrateCatalogFromBackend]);
