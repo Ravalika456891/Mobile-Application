@@ -97,6 +97,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       notify('error', 'Price must be greater than ₹0.');
       return;
     }
+    const effectiveMrp = Number(editing.originalPrice || editing.price);
+    if (effectiveMrp < Number(editing.price)) {
+      notify('error', `MRP (₹${effectiveMrp}) cannot be less than selling price (₹${editing.price}).`);
+      return;
+    }
     const cleanImage = String(editing.image || '').trim();
     const imageErr = checkClientImageUrl(cleanImage);
     if (imageErr) {

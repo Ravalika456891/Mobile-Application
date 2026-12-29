@@ -166,16 +166,35 @@ export const CouponsPage: React.FC<{
     e.preventDefault();
     if (!form?.code?.trim()) return;
     const code = form.code.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
+      notify('error', 'Coupon code must be 3-40 alphanumeric characters, hyphens, or underscores.');
+      return;
+    }
+    const discountType = form.discountType || 'fixed';
+    const discountValue = Math.round(Number(form.discountValue || 0));
+    if (discountValue < 1) {
+      notify('error', 'Discount value must be at least 1.');
+      return;
+    }
+    if (discountType === 'percentage' && discountValue > 100) {
+      notify('error', 'Percentage discount cannot exceed 100%.');
+      return;
+    }
+    const expiryIso = form.expiryDate || '2027-12-31T23:59:59.000Z';
+    if (Number.isNaN(new Date(expiryIso).getTime())) {
+      notify('error', 'Enter a valid coupon expiry date.');
+      return;
+    }
     try {
       if (!isFirebaseWebConfigured) {
         await upsertCouponApi({
           code,
-          discountType: form.discountType || 'fixed',
-          discountValue: Math.max(1, Math.round(Number(form.discountValue || 1))),
+          discountType,
+          discountValue,
           minOrderPaise: Math.max(0, Math.round(Number(form.minOrderValue || 0) * 100)),
           maxDiscPaise: Math.max(0, Math.round(Number(form.maxDiscount || 0) * 100)),
           usageLimit: Math.max(1, Math.round(Number(form.usageLimit || 100))),
-          expiresAt: form.expiryDate || '2027-12-31T23:59:59.000Z',
+          expiresAt: expiryIso,
           isActive: form.isActive !== false,
           description: (form.description || '').trim(),
         });

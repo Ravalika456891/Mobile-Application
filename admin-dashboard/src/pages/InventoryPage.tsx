@@ -21,18 +21,26 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   notify,
 }) => {
   const [filter, setFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 40;
   const [target, setTarget] = useState<ProductDoc | null>(null);
   const [delta, setDelta] = useState<number>(0);
   const [reason, setReason] = useState('');
   const [threshold, setThreshold] = useState<number>(10);
   const [saving, setSaving] = useState(false);
 
-  const visible = products.filter((p) => {
+  const q = search.trim().toLowerCase();
+  const filtered = products.filter((p) => {
     const low = p.lowStockThreshold ?? 10;
-    if (filter === 'out') return p.stock <= 0;
-    if (filter === 'low') return p.stock > 0 && p.stock <= low;
-    return true;
+    if (filter === 'out' && p.stock > 0) return false;
+    if (filter === 'low' && !(p.stock > 0 && p.stock <= low)) return false;
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q);
   });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,6 +48,15 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     const intDelta = Math.trunc(Number(delta));
     if (!intDelta || reason.trim().length < 3) {
       notify('error', 'Enter a non-zero integer adjustment and a clear reason.');
+      return;
+    }
+    const reserved = target.reservedStock ?? 0;
+    if (target.stock + intDelta < 0) {
+      notify('error', `Negative inventory prevented (current: ${target.stock}, delta: ${intDelta}).`);
+      return;
+    }
+    if (target.stock + intDelta < reserved) {
+      notify('error', `Cannot reduce stock below reserved quantity (reserved: ${reserved}).`);
       return;
     }
 
@@ -117,20 +134,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap gap-2">
-        {(['all', 'low', 'out'] as const).map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
-              filter === f
-                ? 'bg-emerald-600 text-white border-emerald-600'
-                : 'bg-white text-slate-600 border-slate-200'
-            }`}
-          >
-            {f === 'all' ? `All (${products.length})` : f === 'low' ? 'Low Stock Alerts' : 'Out of Stock'}
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-2 items-center justify-between">
+        <div className="flex flex-wrap gap-2">
+          {(['all', 'low', 'out'] as const).map((f) => (
+            <button
+              key={f}
+              onClick={() => {
+                setFilter(f);
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
+                filter === f
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white text-slate-600 border-slate-200'
+              }`}
+            >
+              {f === 'all' ? `All (${products.length})` : f === 'low' ? 'Low Stock Alerts' : 'Out of Stock'}
+            </button>
+          ))}
+        </div>
+        <input
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          placeholder="Search product name or ID..."
+          className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs min-w-[220px]"
+        />
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
@@ -146,7 +177,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
             </tr>
           </thead>
           <tbody>
-            {visible.slice(0, 40).map((p) => {
+            {visible.map((p) => {
               const reserved = p.reservedStock ?? 0;
               const available = Math.max(0, p.stock - reserved);
               const low = p.lowStockThreshold ?? 10;
@@ -183,6 +214,30 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
             })}
           </tbody>
         </table>
+        <div className="px-4 py-3 flex items-center justify-between border-t border-slate-100 text-xs">
+          <span className="text-slate-500">
+            Showing {visible.length} of {filtered.length} products
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1 rounded-lg border border-slate-200 font-bold disabled:opacity-40"
+            >
+              Prev
+            </button>
+            <span className="font-bold">
+              {safePage} / {totalPages}
+            </span>
+            <button
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1 rounded-lg border border-slate-200 font-bold disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Inventory Movement History */}
