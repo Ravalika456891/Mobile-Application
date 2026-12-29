@@ -384,6 +384,9 @@ interface AppContextType {
   serverDataSource: string;
   appleProduct: Product | null;
   refreshFirestoreData: () => Promise<void>;
+  catalogSyncState: 'idle' | 'loading' | 'synced' | 'offline-fallback';
+  catalogSyncError: string | null;
+  refreshBackendCatalog: () => Promise<void>;
 
   // Phase 8: Notifications, Support Tickets & Reviews
   notifications: CustomerNotification[];
@@ -446,86 +449,157 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return PRODUCTS.find((p) => p.id === '101' || p.name === 'Apple') || null;
   });
 
-  // Non-blocking Azure / NestJS REST API catalog hydration (runs when EXPO_PUBLIC_API_BASE_URL is configured)
+  // Non-blocking Azure / NestJS REST API full paginated catalog hydration
+  // (fetches all 498 active storefront products across limit=100 pages when EXPO_PUBLIC_API_BASE_URL is configured)
+  const [catalogSyncState, setCatalogSyncState] = useState<
+    'idle' | 'loading' | 'synced' | 'offline-fallback'
+  >('idle');
+  const [catalogSyncError, setCatalogSyncError] = useState<string | null>(null);
+
+  const hydrateCatalogFromBackend = useCallback(async (signal?: AbortSignal) => {
+    if (!isBackendConfigured()) {
+      setCatalogSyncState('offline-fallback');
+      setCatalogSyncError(null);
+      return;
+    }
+
+    setCatalogSyncState('loading');
+    setCatalogSyncError(null);
+
+    const [catRes, prodRes] = await Promise.all([
+      QuickMartBackendApi.getCategories(signal).catch(() => null),
+      QuickMartBackendApi.getAllProductsPaginated({ pageSize: 100, timeoutMs: 15000, signal }).catch(
+        () => null
+      ),
+    ]);
+
+    if (signal?.aborted || prodRes?.aborted) return;
+
+    if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
+      setCategories((prev) => {
+        const map = new Map<string, Category>();
+        for (const c of prev) map.set(String(c.id), c);
+        for (const rc of catRes.data as any[]) {
+          if (!rc?.id) continue;
+          const id = String(rc.id);
+          const existing = map.get(id);
+          const subs = Array.isArray(rc.subcategories)
+            ? rc.subcategories
+                .map((s: any) => (typeof s === 'string' ? s : String(s?.name || '')))
+                .filter(Boolean)
+            : [];
+          map.set(id, {
+            ...(existing || ({} as Category)),
+            id: id as CategoryId,
+            name: String(rc.name || existing?.name || id),
+            image: rc.image || existing?.image || '',
+            subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
+          } as Category);
+        }
+        return Array.from(map.values());
+      });
+    }
+
+    if (prodRes?.ok && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
+      setProducts((prev) => {
+        const localById = new Map<string, Product>();
+        for (const p of prev) localById.set(String(p.id), p);
+
+        const synced: Product[] = [];
+        const seenIds = new Set<string>();
+
+        for (const rp of prodRes.data as any[]) {
+          if (!rp?.id) continue;
+          const id = String(rp.id);
+          if (rp.isActive === false || id === '101' || seenIds.has(id)) continue;
+          seenIds.add(id);
+
+          const existing = localById.get(id);
+          const rawVars = Array.isArray(rp.variants)
+            ? rp.variants.filter((v: any) => v && v.isActive !== false)
+            : [];
+          const primaryVar = rawVars.length > 0 ? rawVars[0] : null;
+          const price =
+            typeof primaryVar?.pricePaise === 'number'
+              ? primaryVar.pricePaise / 100
+              : existing?.price ?? 0;
+          const originalPrice =
+            typeof primaryVar?.mrpPaise === 'number'
+              ? primaryVar.mrpPaise / 100
+              : existing?.originalPrice ?? price;
+          const totalStock =
+            rawVars.length > 0
+              ? rawVars.reduce(
+                  (acc: number, v: any) =>
+                    acc + Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0),
+                  0
+                )
+              : existing?.stockCount ?? 0;
+
+          const mappedVariants: ProductVariant[] | undefined =
+            rawVars.length > 0
+              ? rawVars.map((v: any) => {
+                  const vPrice =
+                    typeof v?.pricePaise === 'number' ? v.pricePaise / 100 : price;
+                  const vMrp =
+                    typeof v?.mrpPaise === 'number' ? v.mrpPaise / 100 : vPrice;
+                  const vStock = Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0);
+                  return {
+                    id: String(v.id || v.sku || `${id}-var`),
+                    sku: v.sku ? String(v.sku) : undefined,
+                    label: String(v.weightLabel || v.size || existing?.weightOrSize || '1 pack'),
+                    weightOrSize: String(v.weightLabel || v.size || existing?.weightOrSize || '1 pack'),
+                    price: vPrice,
+                    originalPrice: vMrp,
+                    stockCount: Math.max(0, vStock),
+                    inStock: vStock > 0,
+                  } as ProductVariant;
+                })
+              : existing?.variants;
+
+          const safeImage =
+            typeof rp.image === 'string' && rp.image.trim().length > 0
+              ? rp.image.trim()
+              : existing?.image || '';
+
+          synced.push({
+            ...(existing || ({} as Product)),
+            id,
+            name: String(rp.name || existing?.name || id),
+            category: String(rp.categoryId || existing?.category || 'fruits-vegetables') as CategoryId,
+            brand: rp.brand ?? existing?.brand,
+            description: rp.description ?? existing?.description ?? '',
+            image: safeImage,
+            weightOrSize: String(primaryVar?.weightLabel || existing?.weightOrSize || '1 pack'),
+            price,
+            originalPrice,
+            stockCount: Math.max(0, totalStock),
+            inStock: totalStock > 0,
+            ...(mappedVariants ? { variants: mappedVariants } : {}),
+          } as Product);
+        }
+
+        return synced.length > 0 ? synced : prev;
+      });
+      setCatalogSyncState('synced');
+      setCatalogSyncError(null);
+      setServerDataSource(`QuickMart Backend API (${prodRes.data.length} live products)`);
+    } else {
+      // Safe offline fallback: preserve bundled catalogue for browsing only
+      // (order confirmation always re-validates authoritative prices & stock on backend)
+      setCatalogSyncState('offline-fallback');
+      setCatalogSyncError(prodRes?.error || 'Unable to reach QuickMart backend API.');
+    }
+  }, []);
+
   useEffect(() => {
     if (!isBackendConfigured()) return;
-    let cancelled = false;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-
-    Promise.all([
-      QuickMartBackendApi.getCategories(controller?.signal).catch(() => null),
-      QuickMartBackendApi.getProducts({ limit: 100 }, controller?.signal, 8000).catch(() => null),
-    ]).then(([catRes, prodRes]) => {
-      if (cancelled) return;
-      if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
-        setCategories((prev) => {
-          const map = new Map<string, Category>();
-          for (const c of prev) map.set(String(c.id), c);
-          for (const rc of catRes.data as any[]) {
-            if (!rc?.id) continue;
-            const id = String(rc.id);
-            const existing = map.get(id);
-            const subs = Array.isArray(rc.subcategories)
-              ? rc.subcategories.map((s: any) => (typeof s === 'string' ? s : String(s?.name || ''))).filter(Boolean)
-              : [];
-            map.set(id, {
-              ...(existing || ({} as Category)),
-              id: id as CategoryId,
-              name: String(rc.name || existing?.name || id),
-              image: rc.image || existing?.image || '',
-              subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
-            } as Category);
-          }
-          return Array.from(map.values());
-        });
-      }
-
-      if (prodRes?.ok && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
-        setProducts((prev) => {
-          const map = new Map<string, Product>();
-          for (const p of prev) map.set(String(p.id), p);
-          for (const rp of prodRes.data as any[]) {
-            if (!rp?.id) continue;
-            const id = String(rp.id);
-            const existing = map.get(id);
-            const primaryVar = Array.isArray(rp.variants) && rp.variants.length > 0 ? rp.variants[0] : null;
-            const price =
-              typeof primaryVar?.pricePaise === 'number'
-                ? primaryVar.pricePaise / 100
-                : existing?.price ?? 0;
-            const originalPrice =
-              typeof primaryVar?.mrpPaise === 'number'
-                ? primaryVar.mrpPaise / 100
-                : existing?.originalPrice ?? price;
-            const totalStock = Array.isArray(rp.variants)
-              ? rp.variants.reduce((acc: number, v: any) => acc + Number(v?.availableStock ?? v?.stockCount ?? 0), 0)
-              : existing?.stockCount ?? 25;
-            map.set(id, {
-              ...(existing || ({} as Product)),
-              id,
-              name: String(rp.name || existing?.name || id),
-              category: String(rp.categoryId || existing?.category || 'fruits-vegetables') as CategoryId,
-              brand: rp.brand ?? existing?.brand,
-              description: rp.description ?? existing?.description ?? '',
-              image: rp.image || existing?.image || '',
-              weightOrSize: String(primaryVar?.weightLabel || existing?.weightOrSize || '1 pack'),
-              price,
-              originalPrice,
-              stockCount: totalStock,
-              inStock: totalStock > 0 || existing?.inStock !== false,
-            } as Product);
-          }
-          return Array.from(map.values());
-        });
-        setServerDataSource('QuickMart Backend API (Azure / NestJS)');
-      }
-    });
-
+    hydrateCatalogFromBackend(controller?.signal).catch(() => {});
     return () => {
-      cancelled = true;
       controller?.abort();
     };
-  }, []);
+  }, [hydrateCatalogFromBackend]);
 
   const syncData = useCallback(async () => {
     try {
@@ -3767,6 +3841,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         serverDataSource,
         appleProduct,
         refreshFirestoreData: syncData,
+        catalogSyncState,
+        catalogSyncError,
+        refreshBackendCatalog: () => hydrateCatalogFromBackend(),
 
         // Phase 8: Notifications, Support Tickets & Reviews
         notifications,
