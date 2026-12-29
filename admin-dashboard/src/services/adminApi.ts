@@ -276,6 +276,22 @@ export async function fetchDashboardData(): Promise<AdminDashboardDataResponse> 
   return apiRequest<AdminDashboardDataResponse>('/admin/dashboard-data');
 }
 
+export interface ImageValidationResponse {
+  valid: boolean;
+  url: string;
+  reachable?: boolean;
+  statusCode?: number;
+  contentType?: string | null;
+  error?: string;
+}
+
+export async function validateImageUrlApi(url: string): Promise<ImageValidationResponse> {
+  return apiRequest<ImageValidationResponse>('/admin/images/validate', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
 export async function upsertCategoryApi(payload: {
   id: string;
   name: string;

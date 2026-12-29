@@ -5,16 +5,7 @@ import { toggleProductApi, upsertProductApi } from '../services/adminApi';
 import { AdminUserSession, CategoryDoc, ProductDoc } from '../types/admin';
 import { formatInr, logAdminAction } from '../services/adminFirestore';
 import { ConfirmDialog } from '../components/Layout';
-
-const MOBILE_IMAGE_PRESETS = [
-  'assets/images/fruits/apple.png',
-  'assets/images/fruits/banana.png',
-  'assets/images/fruits/mango.png',
-  'assets/images/fruits/orange.png',
-  'assets/images/vegetables/tomato.png',
-  'assets/images/vegetables/potato.png',
-  'assets/images/vegetables/onion.png',
-];
+import { checkClientImageUrl, ImageUrlField } from '../components/ImageUrlField';
 
 interface ProductsPageProps {
   adminUser: AdminUserSession;
@@ -37,6 +28,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const pageSize = 15;
 
   const [editing, setEditing] = useState<Partial<ProductDoc> | null>(null);
+  const [originalImage, setOriginalImage] = useState('');
+  const [imageValid, setImageValid] = useState(true);
   const [isNew, setIsNew] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<ProductDoc | null>(null);
   const [saving, setSaving] = useState(false);
@@ -68,6 +61,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const openNew = () => {
     setIsNew(true);
+    setOriginalImage('');
+    setImageValid(true);
     setEditing({
       id: '',
       name: '',
@@ -79,7 +74,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       currency: 'INR',
       unit: '1 kg',
       stock: 10,
-      image: MOBILE_IMAGE_PRESETS[0],
+      image: '',
       featured: false,
       inStock: true,
       isActive: true,
@@ -102,6 +97,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       notify('error', 'Price must be greater than ₹0.');
       return;
     }
+    const cleanImage = String(editing.image || '').trim();
+    const imageErr = checkClientImageUrl(cleanImage);
+    if (imageErr) {
+      notify('error', imageErr);
+      return;
+    }
+    if (!imageValid) {
+      notify('error', 'Fix or clear the broken image URL before saving.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -117,7 +122,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         currency: 'INR',
         unit: (editing.unit || '1 unit').trim(),
         stock: Math.max(0, Math.floor(Number(editing.stock || 0))),
-        image: (editing.image || MOBILE_IMAGE_PRESETS[0]).trim(),
+        image: cleanImage,
         featured: Boolean(editing.featured),
         inStock: Boolean(editing.inStock) && Number(editing.stock || 0) > 0,
         isActive: editing.isActive !== false,
@@ -249,8 +254,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           skipped++;
           continue;
         }
+        const rowImage = String(r.image || '').trim();
+        if (checkClientImageUrl(rowImage)) {
+          skipped++;
+          continue;
+        }
         if (!isFirebaseWebConfigured) {
-          const catRaw = String(r.category || 'fruits-vegetables').replace(/[<>]/g, '').trim().slice(0, 60);
+          const catRaw = String(r.category || 'fruits').replace(/[<>]/g, '').trim().slice(0, 60);
           const matchedCat = categories.find(
             (c) => c.id.toLowerCase() === catRaw.toLowerCase() || c.name.toLowerCase() === catRaw.toLowerCase()
           );
@@ -260,7 +270,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             categoryId: matchedCat?.id || catRaw,
             name,
             description: String(r.description || '').replace(/[<>]/g, '').trim().slice(0, 500),
-            image: String(r.image || MOBILE_IMAGE_PRESETS[0]),
+            image: rowImage,
             isActive: true,
             sku: `QM-${pid.toUpperCase()}`,
             weightLabel: String(r.unit || '1 unit').slice(0, 32),
@@ -280,7 +290,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             currency: 'INR',
             unit: String(r.unit || '1 unit'),
             stock: Math.max(0, Math.floor(Number(r.stock || 0))),
-            image: String(r.image || MOBILE_IMAGE_PRESETS[0]),
+            image: rowImage,
             featured: Boolean(r.featured),
             inStock: Number(r.stock || 0) > 0,
             isActive: true,
@@ -368,8 +378,24 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 <tr key={p.id} className="border-b border-slate-100 hover:bg-slate-50/60">
                   <td className="p-3 font-mono font-bold text-slate-700">{p.id}</td>
                   <td className="p-3">
-                    <div className="font-bold text-slate-900">{p.name}</div>
-                    <div className="text-[11px] text-slate-500">{p.subcategory || 'General'}</div>
+                    <div className="flex items-center gap-2.5">
+                      {p.image ? (
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          loading="lazy"
+                          className="w-9 h-9 rounded-lg object-cover border border-slate-200 bg-slate-50 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg border border-dashed border-slate-300 bg-slate-50 text-[9px] font-bold text-slate-400 flex items-center justify-center shrink-0">
+                          No img
+                        </div>
+                      )}
+                      <div>
+                        <div className="font-bold text-slate-900">{p.name}</div>
+                        <div className="text-[11px] text-slate-500">{p.subcategory || 'General'}</div>
+                      </div>
+                    </div>
                   </td>
                   <td className="p-3">{p.category}</td>
                   <td className="p-3 font-bold text-emerald-700">
@@ -393,6 +419,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     <button
                       onClick={() => {
                         setIsNew(false);
+                        setOriginalImage(p.image || '');
+                        setImageValid(true);
                         setEditing(p);
                       }}
                       className="px-2.5 py-1 rounded-lg border border-slate-200 font-bold text-slate-700 hover:bg-slate-100"
@@ -534,14 +562,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-slate-600">Mobile Image Registry Path / URL</label>
-              <input
-                value={editing.image || ''}
-                onChange={(e) => setEditing({ ...editing, image: e.target.value })}
-                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
+            <ImageUrlField
+              label="Product Image URL (HTTPS)"
+              value={editing.image || ''}
+              originalValue={originalImage}
+              onChange={(nextUrl) => setEditing({ ...editing, image: nextUrl })}
+              useBackendValidation={!isFirebaseWebConfigured}
+              onValidationChange={(valid) => setImageValid(valid)}
+            />
 
             <div>
               <label className="text-xs font-bold text-slate-600">Description</label>

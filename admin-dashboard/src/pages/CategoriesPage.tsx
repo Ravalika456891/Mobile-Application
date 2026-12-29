@@ -4,6 +4,7 @@ import { db, isFirebaseWebConfigured } from '../services/firebase';
 import { toggleCategoryApi, upsertCategoryApi } from '../services/adminApi';
 import { AdminUserSession, CategoryDoc } from '../types/admin';
 import { logAdminAction } from '../services/adminFirestore';
+import { checkClientImageUrl, ImageUrlField } from '../components/ImageUrlField';
 
 interface CategoriesPageProps {
   adminUser: AdminUserSession;
@@ -19,6 +20,8 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
   notify,
 }) => {
   const [editing, setEditing] = useState<Partial<CategoryDoc> | null>(null);
+  const [originalImage, setOriginalImage] = useState('');
+  const [imageValid, setImageValid] = useState(true);
   const [subInput, setSubInput] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -30,13 +33,23 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
       notify('error', 'Category ID and Name are required.');
       return;
     }
+    const cleanImage = (editing.image || '').trim();
+    const imageErr = checkClientImageUrl(cleanImage);
+    if (imageErr) {
+      notify('error', imageErr);
+      return;
+    }
+    if (!imageValid) {
+      notify('error', 'Fix or clear the broken image URL before saving.');
+      return;
+    }
     setSaving(true);
     try {
       const id = editing.id.trim();
       const payload = {
         id,
         name: editing.name.trim(),
-        image: (editing.image || '').trim(),
+        image: cleanImage,
         description: (editing.description || '').trim(),
         displayOrder: Number(editing.displayOrder ?? categories.length + 1),
         isActive: editing.isActive !== false,
@@ -93,7 +106,9 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
           Category changes are saved to Azure PostgreSQL and reflected in the customer app on next catalog sync.
         </p>
         <button
-          onClick={() =>
+          onClick={() => {
+            setOriginalImage('');
+            setImageValid(true);
             setEditing({
               id: '',
               name: '',
@@ -103,8 +118,8 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
               isActive: true,
               featured: false,
               subcategories: [],
-            })
-          }
+            });
+          }}
           className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
         >
           + Add Category
@@ -116,9 +131,23 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
           <div key={cat.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col justify-between">
             <div>
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-[10px] font-bold text-slate-400">#{cat.displayOrder}</span>
-                  <h3 className="text-sm font-extrabold text-slate-900">{cat.name}</h3>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {cat.image ? (
+                    <img
+                      src={cat.image}
+                      alt={cat.name}
+                      loading="lazy"
+                      className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-slate-50 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-[9px] font-bold text-slate-400 flex items-center justify-center shrink-0">
+                      No img
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold text-slate-400">#{cat.displayOrder}</span>
+                    <h3 className="text-sm font-extrabold text-slate-900 truncate">{cat.name}</h3>
+                  </div>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -141,7 +170,11 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
             </div>
             <div className="mt-4 pt-3 border-t border-slate-100 flex justify-end gap-2">
               <button
-                onClick={() => setEditing(cat)}
+                onClick={() => {
+                  setOriginalImage(cat.image || '');
+                  setImageValid(true);
+                  setEditing(cat);
+                }}
                 className="px-3 py-1 rounded-lg border border-slate-200 text-xs font-bold hover:bg-slate-50"
               >
                 Edit
@@ -188,14 +221,14 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
                 className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
               />
             </div>
-            <div>
-              <label className="text-xs font-bold text-slate-600">Image Path / URL</label>
-              <input
-                value={editing.image || ''}
-                onChange={(e) => setEditing({ ...editing, image: e.target.value })}
-                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
+            <ImageUrlField
+              label="Category Image URL (HTTPS)"
+              value={editing.image || ''}
+              originalValue={originalImage}
+              onChange={(nextUrl) => setEditing({ ...editing, image: nextUrl })}
+              useBackendValidation={!isFirebaseWebConfigured}
+              onValidationChange={(valid) => setImageValid(valid)}
+            />
             <div>
               <label className="text-xs font-bold text-slate-600">Subcategories</label>
               <div className="flex gap-2 mt-1">
