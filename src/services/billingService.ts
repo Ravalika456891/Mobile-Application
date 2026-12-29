@@ -315,3 +315,134 @@ export const calculateBillBreakdown = (params: {
     totalSavings: fromPaise(totalSavingsPaise),
   };
 };
+
+/**
+ * Return only active, non-expired coupons so expired/inactive test records
+ * never leak into customer-facing "View All" counts or quick-apply chips.
+ */
+export const filterActiveUnexpiredCoupons = (
+  coupons: (Coupon | FirestoreCoupon)[] | null | undefined,
+  nowMs: number = Date.now()
+): FirestoreCoupon[] => {
+  if (!Array.isArray(coupons)) return [];
+  return coupons
+    .map((c) => normalizeCoupon(c))
+    .filter((c) => {
+      if (!c.code || !c.isActive) return false;
+      const expiryMs = Date.parse(c.expiryDate);
+      if (Number.isFinite(expiryMs) && nowMs > expiryMs) return false;
+      return true;
+    });
+};
+
+export interface CouponRevalidationResult {
+  nextCoupon: FirestoreCoupon | null;
+  removedCode: string | null;
+  reason: string | null;
+  shouldNotify: boolean;
+  metadataUpdated: boolean;
+}
+
+/**
+ * Pure helper to revalidate an already-applied coupon whenever cart subtotal,
+ * cart contents, or live available coupons change. Never auto-reapplies a
+ * removed coupon when `appliedCoupon` is null.
+ */
+export const revalidateAppliedCoupon = (
+  appliedCoupon: Coupon | FirestoreCoupon | null | undefined,
+  cart: CartItem[],
+  availableCoupons: (Coupon | FirestoreCoupon)[] = [],
+  nowMs: number = Date.now()
+): CouponRevalidationResult => {
+  if (!appliedCoupon) {
+    return {
+      nextCoupon: null,
+      removedCode: null,
+      reason: null,
+      shouldNotify: false,
+      metadataUpdated: false,
+    };
+  }
+
+  const normalizedApplied = normalizeCoupon(appliedCoupon);
+  const code = normalizedApplied.code;
+
+  if (!Array.isArray(cart) || cart.length === 0) {
+    return {
+      nextCoupon: null,
+      removedCode: code,
+      reason: null,
+      shouldNotify: false,
+      metadataUpdated: false,
+    };
+  }
+
+  const subtotalPaise = cart.reduce((sum, item) => {
+    const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+    if (qty === 0) return sum;
+    const unitPaise = toPaise(
+      item.selectedVariant ? item.selectedVariant.price : item.product.price
+    );
+    return sum + unitPaise * qty;
+  }, 0);
+
+  if (subtotalPaise <= 0) {
+    return {
+      nextCoupon: null,
+      removedCode: code,
+      reason: null,
+      shouldNotify: false,
+      metadataUpdated: false,
+    };
+  }
+
+  let latestCoupon = normalizedApplied;
+  if (Array.isArray(availableCoupons) && availableCoupons.length > 0) {
+    const match = availableCoupons.find(
+      (c) => String(c.code || '').trim().toUpperCase() === code
+    );
+    if (!match) {
+      return {
+        nextCoupon: null,
+        removedCode: code,
+        reason: `Coupon ${code} was removed because it is no longer active or available.`,
+        shouldNotify: true,
+        metadataUpdated: false,
+      };
+    }
+    latestCoupon = normalizeCoupon(match);
+  }
+
+  const evalRes = evaluateCouponPreview(latestCoupon, subtotalPaise, nowMs);
+  if (!evalRes.valid) {
+    const baseReason = evalRes.reason || `Coupon ${code} is no longer eligible.`;
+    const reason = baseReason.includes(`Coupon ${code}`)
+      ? baseReason
+      : `Coupon ${code} removed: ${baseReason}`;
+    return {
+      nextCoupon: null,
+      removedCode: code,
+      reason,
+      shouldNotify: true,
+      metadataUpdated: false,
+    };
+  }
+
+  const metadataUpdated =
+    latestCoupon.discountType !== normalizedApplied.discountType ||
+    latestCoupon.discountValue !== normalizedApplied.discountValue ||
+    latestCoupon.minOrderValue !== normalizedApplied.minOrderValue ||
+    latestCoupon.maxDiscount !== normalizedApplied.maxDiscount ||
+    latestCoupon.expiryDate !== normalizedApplied.expiryDate ||
+    latestCoupon.usageLimit !== normalizedApplied.usageLimit ||
+    latestCoupon.usedCount !== normalizedApplied.usedCount ||
+    latestCoupon.isActive !== normalizedApplied.isActive;
+
+  return {
+    nextCoupon: latestCoupon,
+    removedCode: null,
+    reason: null,
+    shouldNotify: false,
+    metadataUpdated,
+  };
+};

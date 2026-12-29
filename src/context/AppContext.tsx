@@ -40,12 +40,15 @@ import {
   subscribeToCustomerSupportTickets,
 } from '../services/supportReviewService';
 import { PRODUCTS, CATEGORIES } from '../data/products';
+import { isDeactivatedProductId } from '../data/deactivatedProductIds';
 import testCouponsData from '../data/testCoupons.json';
 import {
   calculateBillBreakdown,
   evaluateCouponPreview,
+  filterActiveUnexpiredCoupons,
   formatPaise,
   fromPaise,
+  revalidateAppliedCoupon,
   toPaise,
 } from '../services/billingService';
 import {
@@ -155,7 +158,9 @@ import {
 import {
   clearAuthTokensSecure,
   getAuthTokensSecure,
+  loadLocalRecord,
   saveAuthTokensSecure,
+  saveLocalRecord,
 } from '../services/localStorageService';
 import {
   ensureBackendSessionFromFirebase,
@@ -384,6 +389,9 @@ interface AppContextType {
   serverDataSource: string;
   appleProduct: Product | null;
   refreshFirestoreData: () => Promise<void>;
+  catalogSyncState: 'idle' | 'loading' | 'synced' | 'offline-fallback';
+  catalogSyncError: string | null;
+  refreshBackendCatalog: () => Promise<void>;
 
   // Phase 8: Notifications, Support Tickets & Reviews
   notifications: CustomerNotification[];
@@ -438,7 +446,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authInitializing, setAuthInitializing] = useState<boolean>(true);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
 
-  const [products, setProducts] = useState<Product[]>(PRODUCTS);
+  const LAST_SYNCED_CATALOG_KEY = 'quickmart_last_synced_catalog_v1';
+
+  const loadLastSyncedCatalog = (): Product[] | null => {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(LAST_SYNCED_CATALOG_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.products) || parsed.products.length === 0) return null;
+      return parsed.products.filter(
+        (p: any) => p && p.id && p.isActive !== false && !isDeactivatedProductId(p.id)
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const [products, setProducts] = useState<Product[]>(() => {
+    if (isBackendConfigured()) {
+      const cached = loadLastSyncedCatalog();
+      if (cached && cached.length > 0) return cached;
+    }
+    return PRODUCTS.filter((p) => !isDeactivatedProductId(p.id));
+  });
   const [categories, setCategories] = useState<Category[]>(CATEGORIES);
   const [firebaseStatus, setFirebaseStatus] = useState<'Connected' | 'Loading' | 'Offline' | 'Error'>('Loading');
   const [serverDataSource, setServerDataSource] = useState<string>('Connecting to Cloud Firestore...');
@@ -446,88 +477,225 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return PRODUCTS.find((p) => p.id === '101' || p.name === 'Apple') || null;
   });
 
-  // Non-blocking Azure / NestJS REST API catalog hydration (runs when EXPO_PUBLIC_API_BASE_URL is configured)
+  // Non-blocking Azure / NestJS REST API full paginated catalog hydration
+  // (fetches all 498 active storefront products across limit=100 pages when EXPO_PUBLIC_API_BASE_URL is configured)
+  const [catalogSyncState, setCatalogSyncState] = useState<
+    'idle' | 'loading' | 'synced' | 'offline-fallback'
+  >('idle');
+  const [catalogSyncError, setCatalogSyncError] = useState<string | null>(null);
+  const hasLiveCatalogSyncedRef = useRef<boolean>(false);
+
+  const hydrateCatalogFromBackend = useCallback(async (signal?: AbortSignal) => {
+    if (!isBackendConfigured()) {
+      setCatalogSyncState('offline-fallback');
+      setCatalogSyncError(null);
+      return;
+    }
+
+    setCatalogSyncState('loading');
+    setCatalogSyncError(null);
+
+    const [catRes, prodRes, couponRes] = await Promise.all([
+      QuickMartBackendApi.getCategories(signal).catch(() => null),
+      QuickMartBackendApi.getAllProductsPaginated({ pageSize: 100, timeoutMs: 15000, signal }).catch(
+        () => null
+      ),
+      QuickMartBackendApi.listCoupons(signal).catch(() => null),
+    ]);
+
+    if (signal?.aborted || prodRes?.aborted) return;
+
+    if (couponRes?.ok && Array.isArray(couponRes.data)) {
+      const liveCoupons = filterActiveUnexpiredCoupons(couponRes.data as FirestoreCoupon[]);
+      availableCouponsRef.current = liveCoupons;
+      setAvailableCoupons(liveCoupons);
+    }
+
+    if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
+      setCategories((prev) => {
+        const map = new Map<string, Category>();
+        for (const c of prev) map.set(String(c.id), c);
+        for (const rc of catRes.data as any[]) {
+          if (!rc?.id) continue;
+          const id = String(rc.id);
+          const existing = map.get(id);
+          const subs = Array.isArray(rc.subcategories)
+            ? rc.subcategories
+                .map((s: any) => (typeof s === 'string' ? s : String(s?.name || '')))
+                .filter(Boolean)
+            : [];
+          map.set(id, {
+            ...(existing || ({} as Category)),
+            id: id as CategoryId,
+            name: String(rc.name || existing?.name || id),
+            image: rc.image || existing?.image || '',
+            subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
+          } as Category);
+        }
+        return Array.from(map.values());
+      });
+    }
+
+    if (prodRes?.ok && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
+      setProducts((prev) => {
+        const localById = new Map<string, Product>();
+        for (const p of prev) localById.set(String(p.id), p);
+
+        const synced: Product[] = [];
+        const seenIds = new Set<string>();
+
+        for (const rp of prodRes.data as any[]) {
+          if (!rp?.id) continue;
+          const id = String(rp.id);
+          if (rp.isActive === false || isDeactivatedProductId(id) || seenIds.has(id)) continue;
+          seenIds.add(id);
+
+          const existing = localById.get(id);
+          const rawVars = Array.isArray(rp.variants)
+            ? rp.variants.filter((v: any) => v && v.isActive !== false)
+            : [];
+          const primaryVar = rawVars.length > 0 ? rawVars[0] : null;
+          const price =
+            typeof primaryVar?.pricePaise === 'number'
+              ? primaryVar.pricePaise / 100
+              : existing?.price ?? 0;
+          const originalPrice =
+            typeof primaryVar?.mrpPaise === 'number'
+              ? primaryVar.mrpPaise / 100
+              : existing?.originalPrice ?? price;
+          const computeVariantSellableStock = (v: any, preferredWarehouseId?: string): number => {
+            const inventories = Array.isArray(v?.inventories) ? v.inventories : [];
+            if (inventories.length > 0) {
+              if (preferredWarehouseId) {
+                const matched = inventories.find(
+                  (inv: any) => String(inv?.warehouseId || '') === String(preferredWarehouseId)
+                );
+                if (matched) {
+                  return Math.max(
+                    0,
+                    Number(matched?.stockAvailable ?? 0) - Number(matched?.stockReserved ?? 0)
+                  );
+                }
+              }
+              let maxSingleWarehouseStock = 0;
+              for (const inv of inventories) {
+                const net = Math.max(
+                  0,
+                  Number(inv?.stockAvailable ?? 0) - Number(inv?.stockReserved ?? 0)
+                );
+                if (net > maxSingleWarehouseStock) {
+                  maxSingleWarehouseStock = net;
+                }
+              }
+              return maxSingleWarehouseStock;
+            }
+            return Math.max(0, Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0));
+          };
+
+          const mappedVariants: ProductVariant[] | undefined =
+            rawVars.length > 0
+              ? rawVars.map((v: any) => {
+                  const vPrice =
+                    typeof v?.pricePaise === 'number' ? v.pricePaise / 100 : price;
+                  const vMrp =
+                    typeof v?.mrpPaise === 'number' ? v.mrpPaise / 100 : vPrice;
+                  const vStock = computeVariantSellableStock(v);
+                  return {
+                    id: String(v.id || v.sku || `${id}-var`),
+                    sku: v.sku ? String(v.sku) : undefined,
+                    label: String(v.weightLabel || v.size || existing?.weightOrSize || '1 pack'),
+                    weightOrSize: String(v.weightLabel || v.size || existing?.weightOrSize || '1 pack'),
+                    price: vPrice,
+                    originalPrice: vMrp,
+                    stock: vStock,
+                    stockCount: vStock,
+                    inStock: vStock > 0,
+                  } as ProductVariant;
+                })
+              : existing?.variants;
+
+          const totalStock =
+            mappedVariants && mappedVariants.length > 0
+              ? mappedVariants.reduce((max: number, v: ProductVariant) => {
+                  const vs = Math.max(0, Number(v.stockCount ?? 0));
+                  return vs > max ? vs : max;
+                }, 0)
+              : existing?.stockCount ?? 0;
+
+          const safeImage =
+            typeof rp.image === 'string' && rp.image.trim().length > 0
+              ? rp.image.trim()
+              : existing?.image || '';
+
+          synced.push({
+            ...(existing || ({} as Product)),
+            id,
+            name: String(rp.name || existing?.name || id),
+            category: String(rp.categoryId || existing?.category || 'fruits-vegetables') as CategoryId,
+            brand: rp.brand ?? existing?.brand,
+            description: rp.description ?? existing?.description ?? '',
+            image: safeImage,
+            weightOrSize: String(primaryVar?.weightLabel || existing?.weightOrSize || '1 pack'),
+            price,
+            originalPrice,
+            stockCount: Math.max(0, totalStock),
+            inStock: totalStock > 0,
+            ...(mappedVariants ? { variants: mappedVariants } : {}),
+          } as Product);
+        }
+
+        const nextList = synced.length > 0 ? synced : prev;
+        if (synced.length > 0) {
+          saveLocalRecord(LAST_SYNCED_CATALOG_KEY, {
+            syncedAt: new Date().toISOString(),
+            products: synced,
+          }).catch(() => {});
+        }
+        return nextList;
+      });
+      hasLiveCatalogSyncedRef.current = true;
+      setCatalogSyncState('synced');
+      setCatalogSyncError(null);
+      setServerDataSource(`QuickMart Backend API (${prodRes.data.length} live products)`);
+    } else {
+      // Safe offline fallback: preserve bundled catalogue for browsing only
+      // (order confirmation always re-validates authoritative prices & stock on backend)
+      setCatalogSyncState('offline-fallback');
+      setCatalogSyncError(prodRes?.error || 'Unable to reach QuickMart backend API.');
+    }
+  }, []);
+
   useEffect(() => {
     if (!isBackendConfigured()) return;
     let cancelled = false;
+    // Hydrate cross-platform last-known-good Azure snapshot on native Android/iOS (and web fallback)
+    loadLocalRecord<{ syncedAt?: string; products?: Product[] }>(LAST_SYNCED_CATALOG_KEY)
+      .then((cached) => {
+        if (cancelled || !cached || !Array.isArray(cached.products) || cached.products.length === 0) {
+          return;
+        }
+        const safeCached = cached.products.filter(
+          (p: any) => p && p.id && p.isActive !== false && !isDeactivatedProductId(p.id)
+        );
+        if (safeCached.length > 0 && !hasLiveCatalogSyncedRef.current) {
+          setProducts(safeCached);
+        }
+      })
+      .catch(() => {});
+
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-
-    Promise.all([
-      QuickMartBackendApi.getCategories(controller?.signal).catch(() => null),
-      QuickMartBackendApi.getProducts({ limit: 100 }, controller?.signal, 8000).catch(() => null),
-    ]).then(([catRes, prodRes]) => {
-      if (cancelled) return;
-      if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
-        setCategories((prev) => {
-          const map = new Map<string, Category>();
-          for (const c of prev) map.set(String(c.id), c);
-          for (const rc of catRes.data as any[]) {
-            if (!rc?.id) continue;
-            const id = String(rc.id);
-            const existing = map.get(id);
-            const subs = Array.isArray(rc.subcategories)
-              ? rc.subcategories.map((s: any) => (typeof s === 'string' ? s : String(s?.name || ''))).filter(Boolean)
-              : [];
-            map.set(id, {
-              ...(existing || ({} as Category)),
-              id: id as CategoryId,
-              name: String(rc.name || existing?.name || id),
-              image: rc.image || existing?.image || '',
-              subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
-            } as Category);
-          }
-          return Array.from(map.values());
-        });
-      }
-
-      if (prodRes?.ok && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
-        setProducts((prev) => {
-          const map = new Map<string, Product>();
-          for (const p of prev) map.set(String(p.id), p);
-          for (const rp of prodRes.data as any[]) {
-            if (!rp?.id) continue;
-            const id = String(rp.id);
-            const existing = map.get(id);
-            const primaryVar = Array.isArray(rp.variants) && rp.variants.length > 0 ? rp.variants[0] : null;
-            const price =
-              typeof primaryVar?.pricePaise === 'number'
-                ? primaryVar.pricePaise / 100
-                : existing?.price ?? 0;
-            const originalPrice =
-              typeof primaryVar?.mrpPaise === 'number'
-                ? primaryVar.mrpPaise / 100
-                : existing?.originalPrice ?? price;
-            const totalStock = Array.isArray(rp.variants)
-              ? rp.variants.reduce((acc: number, v: any) => acc + Number(v?.availableStock ?? v?.stockCount ?? 0), 0)
-              : existing?.stockCount ?? 25;
-            map.set(id, {
-              ...(existing || ({} as Product)),
-              id,
-              name: String(rp.name || existing?.name || id),
-              category: String(rp.categoryId || existing?.category || 'fruits-vegetables') as CategoryId,
-              brand: rp.brand ?? existing?.brand,
-              description: rp.description ?? existing?.description ?? '',
-              image: rp.image || existing?.image || '',
-              weightOrSize: String(primaryVar?.weightLabel || existing?.weightOrSize || '1 pack'),
-              price,
-              originalPrice,
-              stockCount: totalStock,
-              inStock: totalStock > 0 || existing?.inStock !== false,
-            } as Product);
-          }
-          return Array.from(map.values());
-        });
-        setServerDataSource('QuickMart Backend API (Azure / NestJS)');
-      }
-    });
-
+    hydrateCatalogFromBackend(controller?.signal).catch(() => {});
     return () => {
       cancelled = true;
       controller?.abort();
     };
-  }, []);
+  }, [hydrateCatalogFromBackend]);
 
   const syncData = useCallback(async () => {
+    if (isBackendConfigured()) {
+      await hydrateCatalogFromBackend();
+      return;
+    }
     try {
       setFirebaseStatus('Loading');
       setServerDataSource('Verifying Cloud Firestore server...');
@@ -538,7 +706,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
 
       if (result && Array.isArray(result.products) && result.products.length > 0) {
-        setProducts(result.products);
+        const filtered = result.products.filter(
+          (p: any) => p && p.isActive !== false && !isDeactivatedProductId(p.id)
+        );
+        if (filtered.length > 0) setProducts(filtered);
       }
       if (Array.isArray(fetchedCategories) && fetchedCategories.length > 0) {
         const mergedCats = CATEGORIES.map((baseCat) => {
@@ -609,9 +780,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       unsubProducts = subscribeToProducts(
         (liveProducts, meta) => {
-          if (!isMounted) return;
+          if (!isMounted || isBackendConfigured()) return;
           if (liveProducts && liveProducts.length > 0) {
-            setProducts(liveProducts);
+            const filtered = liveProducts.filter(
+              (p: any) => p && p.isActive !== false && !isDeactivatedProductId(p.id)
+            );
+            if (filtered.length > 0) setProducts(filtered);
           }
           setFirebaseStatus(meta.isFromServer ? 'Connected' : 'Offline');
           setServerDataSource(meta.serverDataSource);
@@ -808,9 +982,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cartSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const [cartSyncStatus, setCartSyncStatus] = useState<'guest-local' | 'synced' | 'offline-cache'>('guest-local');
-  const [availableCoupons, setAvailableCoupons] = useState<FirestoreCoupon[]>(
-    (testCouponsData.coupons || []) as FirestoreCoupon[]
+  const [availableCoupons, setAvailableCoupons] = useState<FirestoreCoupon[]>(() =>
+    isBackendConfigured()
+      ? []
+      : filterActiveUnexpiredCoupons(testCouponsData.coupons as FirestoreCoupon[])
   );
+  const availableCouponsRef = useRef<FirestoreCoupon[]>(availableCoupons);
+  availableCouponsRef.current = availableCoupons;
   const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
   const [checkoutAuthPromptVisible, setCheckoutAuthPromptVisible] = useState<boolean>(false);
   const [checkoutAuthPromptContext, setCheckoutAuthPromptContext] = useState<{
@@ -836,6 +1014,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingCheckoutIdempotencyKeyRef = useRef<string | null>(null);
   pendingCheckoutIdempotencyKeyRef.current = pendingCheckoutIdempotencyKey;
   const appliedCouponRef = useRef<FirestoreCoupon | null>(null);
+  const couponValidationSeqRef = useRef<number>(0);
+  const lastCouponRemovalNoticeRef = useRef<string | null>(null);
   const openCheckoutAfterAddressSaveRef = useRef<boolean>(false);
   const pendingMergeContextRef = useRef<{
     customerKey: string;
@@ -1199,12 +1379,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             await completeCustomerPostAuth(localSession, hydratedGuest);
           }
         }
-        // Load coupons from Firestore `coupons` collection (falls back to testCoupons.json)
-        fetchCouponsFromFirestore()
-          .then((list) => {
-            if (list && list.length > 0) setAvailableCoupons(list);
-          })
-          .catch(() => { });
+        // Load coupons from Azure backend when configured (falls back safely only when backend is disabled)
+        if (isBackendConfigured()) {
+          QuickMartBackendApi.listCoupons()
+            .then((res) => {
+              if (res?.ok && Array.isArray(res.data)) {
+                const liveCoupons = filterActiveUnexpiredCoupons(res.data as FirestoreCoupon[]);
+                availableCouponsRef.current = liveCoupons;
+                setAvailableCoupons(liveCoupons);
+              }
+            })
+            .catch(() => {});
+        } else {
+          fetchCouponsFromFirestore()
+            .then((list) => {
+              if (list && list.length > 0) {
+                const activeList = filterActiveUnexpiredCoupons(list);
+                availableCouponsRef.current = activeList;
+                setAvailableCoupons(activeList);
+              }
+            })
+            .catch(() => { });
+        }
         await refreshInventoryReport();
       } catch (e) {
         console.warn('Session init warning:', e);
@@ -2548,6 +2744,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nextCart = prev.filter((item) => item !== targetEntry);
       cartRef.current = nextCart;
       setCart(nextCart);
+      syncAppliedCouponEligibility(nextCart);
       scheduleRemoteCartLineSync(liveProd.id, targetEntry.selectedVariant?.id, 0);
       return;
     }
@@ -2578,6 +2775,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     cartRef.current = nextCart;
     setCart(nextCart);
+    syncAppliedCouponEligibility(nextCart);
     scheduleRemoteCartLineSync(liveProd.id, variant?.id, nextQty);
 
     if (cleanTarget > hardCap) {
@@ -2827,28 +3025,97 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return wishlist.includes(productId);
   };
 
+  const syncAppliedCouponEligibility = useCallback(
+    (nextCart: CartItem[], nextAvailableCoupons?: FirestoreCoupon[]) => {
+      const current = appliedCouponRef.current;
+      if (!current) return;
+
+      const list = nextAvailableCoupons ?? availableCouponsRef.current;
+      const result = revalidateAppliedCoupon(current, nextCart, list);
+
+      if (!result.nextCoupon) {
+        couponValidationSeqRef.current += 1;
+        appliedCouponRef.current = null;
+        setAppliedCoupon(null);
+
+        if (result.shouldNotify && result.reason) {
+          const noticeKey = `${result.removedCode || current.code}::${result.reason}`;
+          if (lastCouponRemovalNoticeRef.current !== noticeKey) {
+            lastCouponRemovalNoticeRef.current = noticeKey;
+            showToast(result.reason);
+          }
+        }
+      } else if (result.metadataUpdated) {
+        appliedCouponRef.current = result.nextCoupon;
+        setAppliedCoupon(result.nextCoupon);
+      }
+    },
+    []
+  );
+
+  // Revalidate applied coupon whenever cart, live coupons, or applied coupon state changes
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    syncAppliedCouponEligibility(cart, availableCoupons);
+  }, [cart, availableCoupons, appliedCoupon, syncAppliedCouponEligibility]);
+
   const applyCoupon = (code: string): boolean => {
     const cleanCode = String(code || '').trim().toUpperCase();
-    const coupon = availableCoupons.find((c) => c.code.toUpperCase() === cleanCode);
+    const coupon = availableCouponsRef.current.find((c) => c.code.toUpperCase() === cleanCode);
     if (!coupon) {
       showToast(`Coupon "${cleanCode}" not found`);
       return false;
     }
-    const subtotalPaise = cart.reduce((sum, item) => {
+    const subtotalPaise = cartRef.current.reduce((sum, item) => {
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (qty === 0) return sum;
       const unitPaise = toPaise(item.selectedVariant ? item.selectedVariant.price : item.product.price);
-      return sum + unitPaise * item.quantity;
+      return sum + unitPaise * qty;
     }, 0);
     const evalRes = evaluateCouponPreview(coupon, subtotalPaise);
     if (!evalRes.valid) {
       showToast(evalRes.reason || 'Coupon is not eligible for this order');
       return false;
     }
+
+    const requestSeq = ++couponValidationSeqRef.current;
+    lastCouponRemovalNoticeRef.current = null;
+    appliedCouponRef.current = coupon;
     setAppliedCoupon(coupon);
-    showToast(`Coupon ${coupon.code} applied! Preview savings: ${formatPaise(evalRes.discountPaise)}`);
+
+    if (isBackendConfigured() && authProviderRef.current === 'backend') {
+      QuickMartBackendApi.validateCoupon(cleanCode, subtotalPaise)
+        .then((res) => {
+          // Ignore stale responses if cart or coupon changed while request was in flight
+          if (requestSeq !== couponValidationSeqRef.current) return;
+          if (res.ok && res.data) {
+            if (!res.data.valid) {
+              appliedCouponRef.current = null;
+              setAppliedCoupon(null);
+              const reason = res.data.reason || `Coupon ${cleanCode} is not eligible.`;
+              lastCouponRemovalNoticeRef.current = `${cleanCode}::${reason}`;
+              showToast(reason);
+            } else {
+              showToast(
+                `Coupon ${cleanCode} verified! Savings: ${formatPaise(res.data.discountPaise)}`
+              );
+            }
+          }
+        })
+        .catch(() => {});
+      showToast(`Validating coupon ${coupon.code}...`);
+    } else {
+      showToast(
+        `Coupon ${coupon.code} preview applied (${formatPaise(evalRes.discountPaise)} off) — log in at checkout to confirm eligibility`
+      );
+    }
     return true;
   };
 
   const removeCoupon = () => {
+    couponValidationSeqRef.current += 1;
+    lastCouponRemovalNoticeRef.current = null;
+    appliedCouponRef.current = null;
     setAppliedCoupon(null);
     showToast('Coupon removed');
   };
@@ -3767,6 +4034,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         serverDataSource,
         appleProduct,
         refreshFirestoreData: syncData,
+        catalogSyncState,
+        catalogSyncError,
+        refreshBackendCatalog: () => hydrateCatalogFromBackend(),
 
         // Phase 8: Notifications, Support Tickets & Reviews
         notifications,

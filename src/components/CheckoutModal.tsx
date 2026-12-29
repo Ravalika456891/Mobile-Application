@@ -514,7 +514,11 @@ export const CheckoutModal: React.FC = () => {
     }
   };
 
-  const activeTestCoupons = availableCoupons.filter((c) => c.isActive);
+  const activeTestCoupons = availableCoupons.filter((c) => {
+    if (!c.isActive) return false;
+    const expiryMs = Date.parse(c.expiryDate);
+    return !Number.isFinite(expiryMs) || Date.now() <= expiryMs;
+  });
 
   if (checkoutModalVisible && authInitializing) {
     return (
@@ -1075,7 +1079,7 @@ export const CheckoutModal: React.FC = () => {
               </View>
             </View>
 
-            {appliedCoupon ? (
+            {appliedCoupon && bill.couponDiscountPaise > 0 ? (
               <View style={styles.appliedCouponBox}>
                 <View style={styles.rowGap}>
                   <Icon name="ticket" size={16} color="#059669" />

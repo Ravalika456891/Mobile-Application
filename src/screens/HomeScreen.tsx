@@ -178,9 +178,10 @@ export const HomeScreen: React.FC = () => {
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
 
-  // Clear home department product cache if catalog refreshes
+  // Clear home department and search caches whenever catalog refreshes from backend
   useEffect(() => {
     homeDeptCacheRef.current.clear();
+    searchCacheRef.current.clear();
   }, [products]);
 
   const isSearching = searchQuery.trim().length > 0;
@@ -666,18 +667,11 @@ export const HomeScreen: React.FC = () => {
 
   // General Filtered Products (supports English, Telugu, Hindi, transliteration, brand & category search)
   const filteredProducts = useMemo(() => {
-    const localSearchResults = isSearching
-      ? searchProductsMultilingual(products, searchQuery, categories).map((r) => r.product)
+    const baseList = isSearching
+      ? isBackendConfigured() && remoteMatchedProducts !== null
+        ? remoteMatchedProducts
+        : searchProductsMultilingual(products, searchQuery, categories).map((r) => r.product)
       : products;
-
-    let baseList = localSearchResults;
-    if (isSearching && remoteMatchedProducts && remoteMatchedProducts.length > 0) {
-      const seen = new Set(baseList.map((p) => p.id));
-      const extras = remoteMatchedProducts.filter((p) => !seen.has(p.id));
-      if (extras.length > 0) {
-        baseList = [...baseList, ...extras];
-      }
-    }
 
     return baseList.filter((p) => {
       if (!isAllCategory(selectedCategory) && !matchesProductCategory(p, selectedCategory)) {

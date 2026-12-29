@@ -369,6 +369,93 @@ export const QuickMartBackendApi = {
       signal,
       timeoutMs,
     }),
+  /**
+   * Fetches the complete active storefront catalogue across backend pages
+   * (backend caps limit at 100 per request; loops offset=0,100,200,... until page.length < 100).
+   * Deduplicates by product ID, excludes inactive diagnostic records, and retries transient GET failures once.
+   */
+  getAllProductsPaginated: async (options?: {
+    pageSize?: number;
+    maxPages?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    data: any[];
+    pagesFetched: number;
+    error?: string;
+    aborted?: boolean;
+  }> => {
+    const pageSize = Math.min(100, Math.max(1, Number(options?.pageSize || 100)));
+    const maxPages = Math.max(1, Number(options?.maxPages || 20));
+    const timeoutMs = Number(options?.timeoutMs || 15000);
+    const signal = options?.signal;
+
+    const dedupMap = new Map<string, any>();
+    let offset = 0;
+    let pagesFetched = 0;
+    let lastStatus = 200;
+
+    for (let page = 0; page < maxPages; page++) {
+      if (signal?.aborted) {
+        return { ok: false, status: 0, data: [], pagesFetched, error: 'Request aborted.', aborted: true };
+      }
+
+      let res = await apiRequest<any[]>(
+        `/products${buildProductsQueryString({ limit: pageSize, offset })}`,
+        { auth: false, signal, timeoutMs }
+      );
+
+      // Safe single retry on transient network/5xx error for idempotent GET
+      if (!res.ok && !res.aborted && (res.status === 0 || res.status >= 500)) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        if (signal?.aborted) {
+          return { ok: false, status: 0, data: [], pagesFetched, error: 'Request aborted.', aborted: true };
+        }
+        res = await apiRequest<any[]>(
+          `/products${buildProductsQueryString({ limit: pageSize, offset })}`,
+          { auth: false, signal, timeoutMs }
+        );
+      }
+
+      lastStatus = res.status;
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          data: Array.from(dedupMap.values()),
+          pagesFetched,
+          error: res.error || `Catalog request failed (HTTP ${res.status}).`,
+          aborted: res.aborted,
+        };
+      }
+
+      pagesFetched++;
+      const rows = Array.isArray(res.data) ? res.data : [];
+      for (const row of rows) {
+        if (!row || row.id === undefined || row.id === null) continue;
+        const id = String(row.id);
+        // Never expose inactive or diagnostic baseline product '101' in customer storefront listings
+        if (row.isActive === false || id === '101') continue;
+        if (!dedupMap.has(id)) {
+          dedupMap.set(id, row);
+        }
+      }
+
+      if (rows.length < pageSize) {
+        break;
+      }
+      offset += pageSize;
+    }
+
+    return {
+      ok: true,
+      status: lastStatus,
+      data: Array.from(dedupMap.values()),
+      pagesFetched,
+    };
+  },
   searchCatalog: (
     q: string,
     options?: {
@@ -402,6 +489,19 @@ export const QuickMartBackendApi = {
   upsertCartItem: (variantId: string, quantity: number) =>
     apiRequest('/cart/items', { method: 'PUT', body: { variantId, quantity } }),
   clearCart: () => apiRequest('/cart', { method: 'DELETE' }),
+  listCoupons: (signal?: AbortSignal) =>
+    apiRequest<any[]>('/coupons', { auth: false, signal }),
+  validateCoupon: (code: string, subtotalPaise: number) =>
+    apiRequest<{
+      valid: boolean;
+      discountPaise: number;
+      couponCode?: string;
+      usageLimit?: number;
+      reason?: string;
+    }>('/checkout/validate-coupon', {
+      method: 'POST',
+      body: { code, subtotalPaise },
+    }),
   previewCheckout: (payload: any) =>
     apiRequest('/checkout/preview', { method: 'POST', body: payload }),
   createOrder: (payload: any, idempotencyKey: string) =>
