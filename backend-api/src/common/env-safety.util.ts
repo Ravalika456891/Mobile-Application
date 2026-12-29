@@ -107,6 +107,8 @@ export function assertEnvironmentSafetyOnBoot(env: NodeJS.ProcessEnv = process.e
   return result.env;
 }
 
+export const STAGING_ADMIN_PORTAL_ORIGIN = 'https://quickmart-admin-staging.vercel.app';
+
 export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   const appEnv = resolveAppEnv(env);
   const raw = String(env.CORS_ORIGIN || '').trim();
@@ -116,6 +118,9 @@ export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string
     .filter(Boolean);
 
   if (parsed.length > 0) {
+    if (appEnv === 'staging' && !parsed.includes(STAGING_ADMIN_PORTAL_ORIGIN)) {
+      return [...parsed, STAGING_ADMIN_PORTAL_ORIGIN];
+    }
     return parsed;
   }
 
@@ -123,5 +128,5 @@ export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string
     throw new Error('[QuickMart EnvSafety] CORS_ORIGIN must be explicitly set in production.');
   }
 
-  return ['http://localhost:5173', 'http://localhost:8081'];
+  return ['http://localhost:5173', 'http://localhost:8081', STAGING_ADMIN_PORTAL_ORIGIN];
 }
