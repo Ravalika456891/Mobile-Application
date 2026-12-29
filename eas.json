@@ -18,7 +18,7 @@
       },
       "env": {
         "EXPO_PUBLIC_APP_ENV": "staging",
-        "EXPO_PUBLIC_API_BASE_URL": "https://api-staging.quickmart.example"
+        "EXPO_PUBLIC_API_BASE_URL": "https://quickmart-api-gdhngxchb3gmg7er.centralindia-01.azurewebsites.net/api/v1"
       }
     },
     "production": {
