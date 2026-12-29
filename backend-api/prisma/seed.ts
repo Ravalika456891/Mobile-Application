@@ -24,7 +24,7 @@ const MAX_RETRIES = 3;
 // without overwriting live stock, prices, orders, or customer records.
 const REFRESH_METADATA = process.argv.includes('--refresh-metadata');
 
-// Diagnostic baseline record '101' and Phase A verified equivalent duplicates are stored
+// Diagnostic baseline record '101' and approved Phase A/B duplicates are stored
 // with isActive: false so fresh/empty DB seeds never reactivate them.
 const DIAGNOSTIC_PRODUCT_IDS = new Set<string>([
   '101',
@@ -32,6 +32,9 @@ const DIAGNOSTIC_PRODUCT_IDS = new Set<string>([
   'kd-1',
   'sn-inst-maggi-noodles',
   'fruit-108',
+  'pc-sf-03',
+  'pc-sf-01',
+  'sn-cake-britannia-rusk',
 ]);
 
 interface CatalogSnapshot {
