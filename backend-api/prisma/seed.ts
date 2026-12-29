@@ -13,6 +13,21 @@ const SNAPSHOT_CANDIDATES = [
 const SNAPSHOT_FILE =
   SNAPSHOT_CANDIDATES.find((candidate) => fs.existsSync(candidate)) || SNAPSHOT_CANDIDATES[0];
 
+// Batch sizes tuned for high-latency cross-region PostgreSQL (Central India <-> Canada Central)
+const PRODUCT_BATCH_SIZE = 100;
+const VARIANT_BATCH_SIZE = 100;
+const INVENTORY_BATCH_SIZE = 500;
+const MAX_RETRIES = 3;
+
+// Optional flag: pass --refresh-metadata only if you explicitly want to update existing product/category metadata
+// Default mode is strictly non-destructive & resumable (skipDuplicates: true) so partial imports complete fast
+// without overwriting live stock, prices, orders, or customer records.
+const REFRESH_METADATA = process.argv.includes('--refresh-metadata');
+
+// Diagnostic baseline record '101' is stored separately (isActive: false)
+// so it never pollutes the 498 normal customer-facing storefront listings.
+const DIAGNOSTIC_PRODUCT_IDS = new Set<string>(['101']);
+
 interface CatalogSnapshot {
   generatedAt?: string;
   categories: Array<{
@@ -51,16 +66,60 @@ interface CatalogSnapshot {
   coupons?: any[];
 }
 
-// Diagnostic baseline record '101' is stored separately (isActive: false)
-// so it never pollutes the 498 normal customer-facing storefront listings.
-const DIAGNOSTIC_PRODUCT_IDS = new Set<string>(['101']);
+function chunk<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) {
+    out.push(arr.slice(i, i + size));
+  }
+  return out;
+}
+
+function formatElapsed(startMs: number): string {
+  return `${((Date.now() - startMs) / 1000).toFixed(1)}s`;
+}
+
+function isTransientError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    ['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2034'].includes(code) ||
+    /ECONNRESET|ETIMEDOUT|EPIPE|Connection terminated|socket hang up|Server has closed the connection/i.test(
+      msg
+    )
+  );
+}
+
+async function withRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      attempt++;
+      if (!isTransientError(err) || attempt > MAX_RETRIES) {
+        console.error(`[Seed][ERROR] ${label} failed after ${attempt} attempt(s):`, {
+          code: err?.code || 'UNKNOWN',
+          message: String(err?.message || err).slice(0, 300),
+        });
+        throw err;
+      }
+      const delayMs = 750 * attempt;
+      console.warn(
+        `[Seed][RETRY] ${label} hit transient error (${err?.code || 'network'}), retrying ${attempt}/${MAX_RETRIES} in ${delayMs}ms...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
 
 async function main() {
+  const startedAt = Date.now();
   if (!fs.existsSync(SNAPSHOT_FILE)) {
     throw new Error(
       `[Seed] FATAL: Missing canonical catalog snapshot. Checked: ${SNAPSHOT_CANDIDATES.join(', ')}`
     );
   }
+
   const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, 'utf8')) as CatalogSnapshot;
   if (!Array.isArray(snapshot.products) || snapshot.products.length === 0) {
     throw new Error('[Seed] FATAL: catalogSnapshot.json contains 0 products.');
@@ -70,10 +129,10 @@ async function main() {
     (p) => !DIAGNOSTIC_PRODUCT_IDS.has(String(p.id))
   ).length;
   console.log(
-    `[Seed] Loaded ${SNAPSHOT_FILE} (categories=${snapshot.categories.length}, storefrontProducts=${storefrontCount}, totalProducts=${snapshot.products.length}, zones=${snapshot.serviceableZones?.length || 0}, coupons=${snapshot.coupons?.length || 0})`
+    `[Seed] Loaded ${SNAPSHOT_FILE} | categories=${snapshot.categories.length} storefrontProducts=${storefrontCount} totalProducts=${snapshot.products.length} zones=${snapshot.serviceableZones?.length || 0} coupons=${snapshot.coupons?.length || 0} mode=${REFRESH_METADATA ? 'resumable+refresh-metadata' : 'resumable-skipDuplicates'}`
   );
 
-  console.log('[Seed] Seeding QuickMart RBAC Roles & Permissions...');
+  // 1. RBAC Roles & Permissions (batched skipDuplicates — zero overwrites of UserRole / RolePermission)
   const roleDefs = [
     { code: 'customer', displayName: 'Customer' },
     { code: 'super_admin', displayName: 'Super Administrator' },
@@ -85,14 +144,9 @@ async function main() {
     { code: 'pharmacist', displayName: 'Licensed Pharmacist' },
     { code: 'delivery_partner', displayName: 'Delivery Partner' },
   ];
-
-  for (const r of roleDefs) {
-    await prisma.role.upsert({
-      where: { code: r.code },
-      update: { displayName: r.displayName },
-      create: r,
-    });
-  }
+  await withRetry('roles.createMany', () =>
+    prisma.role.createMany({ data: roleDefs, skipDuplicates: true })
+  );
 
   const permDefs = [
     { code: 'catalog:write', resource: 'catalog', action: 'write' },
@@ -102,15 +156,12 @@ async function main() {
     { code: 'rx:review', resource: 'pharmacy', action: 'review' },
     { code: 'audit:read', resource: 'audit', action: 'read' },
   ];
-  for (const p of permDefs) {
-    await prisma.permission.upsert({
-      where: { code: p.code },
-      update: { resource: p.resource, action: p.action },
-      create: p,
-    });
-  }
+  await withRetry('permissions.createMany', () =>
+    prisma.permission.createMany({ data: permDefs, skipDuplicates: true })
+  );
+  console.log(`[Seed] Step 1/6 Roles & Permissions ready | elapsed=${formatElapsed(startedAt)}`);
 
-  console.log('[Seed] Seeding Warehouses from catalogSnapshot.json...');
+  // 2. Warehouses (few rows, batched skipDuplicates)
   const zonesByCity = new Map<
     string,
     { city: string; state: string; pins: string[]; fee: number; thresh: number }
@@ -128,143 +179,198 @@ async function main() {
     zonesByCity.set(cityKey, existing);
   }
 
-  let primaryWarehouse = await prisma.warehouse.findUnique({ where: { code: 'WH-BLR-01' } });
+  const warehouseRows: Array<{
+    code: string;
+    name: string;
+    city: string;
+    state: string;
+    serviceablePincodes: string[];
+    deliveryFeePaise: number;
+    freeThresholdPaise: number;
+  }> = [];
+
   if (zonesByCity.size === 0) {
-    primaryWarehouse = await prisma.warehouse.upsert({
-      where: { code: 'WH-BLR-01' },
-      update: {},
-      create: {
-        code: 'WH-BLR-01',
-        name: 'QuickMart Central Bengaluru Hub',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        serviceablePincodes: ['560001', '560034', '560064', '560068', '560100'],
-        deliveryFeePaise: 2500,
-        freeThresholdPaise: 29900,
-      },
+    warehouseRows.push({
+      code: 'WH-BLR-01',
+      name: 'QuickMart Central Bengaluru Hub',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      serviceablePincodes: ['560001', '560034', '560064', '560068', '560100'],
+      deliveryFeePaise: 2500,
+      freeThresholdPaise: 29900,
     });
   } else {
     let idx = 1;
     for (const [city, info] of zonesByCity.entries()) {
       const code = idx === 1 ? 'WH-BLR-01' : `WH-${city.slice(0, 3).toUpperCase()}-0${idx}`;
-      const wh = await prisma.warehouse.upsert({
-        where: { code },
-        update: {
-          serviceablePincodes: info.pins,
-          deliveryFeePaise: info.fee,
-          freeThresholdPaise: info.thresh,
-        },
-        create: {
-          code,
-          name: `QuickMart ${city} Fulfillment Hub`,
-          city: info.city,
-          state: info.state,
-          serviceablePincodes: info.pins,
-          deliveryFeePaise: info.fee,
-          freeThresholdPaise: info.thresh,
-        },
+      warehouseRows.push({
+        code,
+        name: `QuickMart ${city} Fulfillment Hub`,
+        city: info.city,
+        state: info.state,
+        serviceablePincodes: info.pins,
+        deliveryFeePaise: info.fee,
+        freeThresholdPaise: info.thresh,
       });
-      if (!primaryWarehouse) primaryWarehouse = wh;
       idx++;
     }
   }
+  await withRetry('warehouses.createMany', () =>
+    prisma.warehouse.createMany({ data: warehouseRows, skipDuplicates: true })
+  );
+  const activeWarehouses = await withRetry('warehouses.findMany', () =>
+    prisma.warehouse.findMany({ where: { isActive: true }, select: { id: true, code: true } })
+  );
+  console.log(
+    `[Seed] Step 2/6 Warehouses ready (${activeWarehouses.length} active) | elapsed=${formatElapsed(startedAt)}`
+  );
 
-  console.log('[Seed] Seeding Coupons from catalogSnapshot.json...');
-  for (const c of snapshot.coupons || []) {
-    await prisma.coupon.upsert({
-      where: { code: String(c.code).toUpperCase() },
-      update: {
-        isActive: Boolean(c.isActive),
-        usageLimit: Number(c.usageLimit || 100),
-      },
-      create: {
-        code: String(c.code).toUpperCase(),
-        discountType: String(c.discountType || 'fixed'),
-        discountValue: Number(c.discountValue || 0),
-        minOrderPaise: toPaise(c.minOrderValue || 0),
-        maxDiscPaise: toPaise(c.maxDiscount || 0),
-        usageLimit: Number(c.usageLimit || 100),
-        usedCount: Number(c.usedCount || 0),
-        expiresAt: new Date(c.expiryDate || '2027-12-31T23:59:59.000Z'),
-        isActive: Boolean(c.isActive),
-        isTestCoupon: Boolean(c.isTestCoupon),
-        description: c.description || null,
-      },
-    });
+  // 3. Coupons (batched skipDuplicates — preserves usedCount & existing coupons)
+  const couponRows = (snapshot.coupons || []).map((c) => ({
+    code: String(c.code).toUpperCase(),
+    discountType: String(c.discountType || 'fixed'),
+    discountValue: Number(c.discountValue || 0),
+    minOrderPaise: toPaise(c.minOrderValue || 0),
+    maxDiscPaise: toPaise(c.maxDiscount || 0),
+    usageLimit: Number(c.usageLimit || 100),
+    usedCount: Number(c.usedCount || 0),
+    expiresAt: new Date(c.expiryDate || '2027-12-31T23:59:59.000Z'),
+    isActive: Boolean(c.isActive),
+    isTestCoupon: Boolean(c.isTestCoupon),
+    description: c.description || null,
+  }));
+  if (couponRows.length > 0) {
+    await withRetry('coupons.createMany', () =>
+      prisma.coupon.createMany({ data: couponRows, skipDuplicates: true })
+    );
   }
+  console.log(
+    `[Seed] Step 3/6 Coupons ready (${couponRows.length}) | elapsed=${formatElapsed(startedAt)}`
+  );
 
-  console.log(`[Seed] Seeding ${snapshot.categories.length} Categories & Subcategories...`);
-  for (let i = 0; i < snapshot.categories.length; i++) {
-    const c = snapshot.categories[i];
-    await prisma.category.upsert({
-      where: { id: c.id },
-      update: { name: c.name, image: c.image || null, displayOrder: i },
-      create: {
-        id: c.id,
-        name: c.name,
-        image: c.image || null,
-        displayOrder: i,
-        isActive: true,
-      },
+  // 4. Categories & Subcategories (include any category referenced by products)
+  const categoryMap = new Map<
+    string,
+    { id: string; name: string; image: string | null; displayOrder: number; isActive: boolean }
+  >();
+  snapshot.categories.forEach((c, i) => {
+    categoryMap.set(c.id, {
+      id: c.id,
+      name: c.name,
+      image: c.image || null,
+      displayOrder: i,
+      isActive: true,
     });
-    for (const subName of c.subcategories || []) {
-      const cleanSub = String(subName || '').trim();
-      if (!cleanSub) continue;
-      await prisma.subcategory.upsert({
-        where: { categoryId_name: { categoryId: c.id, name: cleanSub } },
-        update: {},
-        create: {
-          id: `${c.id}__${cleanSub.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-          categoryId: c.id,
-          name: cleanSub,
-        },
+  });
+  for (const prod of snapshot.products) {
+    const catId = String(prod.categoryId || 'fruits-vegetables');
+    if (!categoryMap.has(catId)) {
+      categoryMap.set(catId, {
+        id: catId,
+        name: catId,
+        image: null,
+        displayOrder: 99,
+        isActive: true,
+      });
+    }
+  }
+  const categoryRows = Array.from(categoryMap.values());
+  const subcatRows: Array<{ id: string; categoryId: string; name: string }> = [];
+  const seenSubKeys = new Set<string>();
+  for (const c of snapshot.categories) {
+    for (const rawSub of c.subcategories || []) {
+      const name = String(rawSub || '').trim();
+      if (!name) continue;
+      const key = `${c.id}::${name.toLowerCase()}`;
+      if (seenSubKeys.has(key)) continue;
+      seenSubKeys.add(key);
+      subcatRows.push({
+        id: `${c.id}__${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        categoryId: c.id,
+        name,
       });
     }
   }
 
-  const activeWarehouses = await prisma.warehouse.findMany({ where: { isActive: true } });
-  const targetWarehouses =
-    activeWarehouses.length > 0 ? activeWarehouses : primaryWarehouse ? [primaryWarehouse] : [];
+  for (const batch of chunk(categoryRows, PRODUCT_BATCH_SIZE)) {
+    await withRetry('categories.createMany', () =>
+      prisma.category.createMany({ data: batch, skipDuplicates: true })
+    );
+  }
+  for (const batch of chunk(subcatRows, 200)) {
+    await withRetry('subcategories.createMany', () =>
+      prisma.subcategory.createMany({ data: batch, skipDuplicates: true })
+    );
+  }
+  console.log(
+    `[Seed] Step 4/6 Categories (${categoryRows.length}) & Subcategories (${subcatRows.length}) ready | elapsed=${formatElapsed(startedAt)}`
+  );
 
-  console.log(`[Seed] Seeding ${snapshot.products.length} Products, Variants & Inventory...`);
+  // 5. Products (batched skipDuplicates — preserves already-imported 140+ products)
+  const productRows = snapshot.products.map((prod) => {
+    const prodId = String(prod.id);
+    const isDiagnostic = DIAGNOSTIC_PRODUCT_IDS.has(prodId);
+    return {
+      id: prodId,
+      categoryId: String(prod.categoryId || 'fruits-vegetables'),
+      name: prod.name,
+      brand: prod.brand || null,
+      description: prod.description || null,
+      image: prod.image || null,
+      requiresPrescription: Boolean(prod.requiresPrescription),
+      isVeg: typeof prod.isVeg === 'boolean' ? prod.isVeg : null,
+      collectionSlugs: Array.isArray(prod.collections) ? prod.collections : [],
+      isActive: !isDiagnostic,
+    };
+  });
+
+  const existingProdRows = await withRetry('products.findExisting', () =>
+    prisma.product.findMany({ select: { id: true } })
+  );
+  const existingProdIds = new Set(existingProdRows.map((p) => p.id));
+  const newProductRows = productRows.filter((p) => !existingProdIds.has(p.id));
+  console.log(
+    `[Seed] Step 5/6 Products: existing=${existingProdIds.size}, missing=${newProductRows.length}, totalTarget=${productRows.length}`
+  );
+
+  const prodBatches = chunk(newProductRows, PRODUCT_BATCH_SIZE);
+  let insertedProducts = 0;
+  for (let i = 0; i < prodBatches.length; i++) {
+    const batch = prodBatches[i];
+    const res = await withRetry(`products.batch[${i + 1}/${prodBatches.length}]`, () =>
+      prisma.product.createMany({ data: batch, skipDuplicates: true })
+    );
+    insertedProducts += res.count;
+    const remaining = newProductRows.length - Math.min(newProductRows.length, (i + 1) * PRODUCT_BATCH_SIZE);
+    console.log(
+      `[Seed]   Product batch ${i + 1}/${prodBatches.length}: +${res.count} inserted | remaining=${remaining} | elapsed=${formatElapsed(startedAt)}`
+    );
+  }
+
+  // Ensure diagnostic item '101' stays inactive even if previously imported as active
+  if (existingProdIds.has('101')) {
+    await withRetry('product.101.deactivate', () =>
+      prisma.product.updateMany({ where: { id: '101', isActive: true }, data: { isActive: false } })
+    );
+  }
+
+  // 6. Product Variants & Inventory (complete ANY partially imported variants/inventory without overwriting stock)
+  const variantRows: Array<{
+    productId: string;
+    sku: string;
+    weightLabel: string;
+    baseUnitQty: number | null;
+    baseUnitType: string | null;
+    pricePaise: number;
+    mrpPaise: number;
+    isActive: boolean;
+  }> = [];
+  const skuToQty = new Map<string, number>();
   const seenSkus = new Set<string>();
+
   for (const prod of snapshot.products) {
     const prodId = String(prod.id);
     const isDiagnostic = DIAGNOSTIC_PRODUCT_IDS.has(prodId);
-    const catId = String(prod.categoryId || 'fruits-vegetables');
-
-    await prisma.category.upsert({
-      where: { id: catId },
-      update: {},
-      create: { id: catId, name: catId, displayOrder: 99 },
-    });
-
-    await prisma.product.upsert({
-      where: { id: prodId },
-      update: {
-        categoryId: catId,
-        name: prod.name,
-        brand: prod.brand || null,
-        description: prod.description || null,
-        image: prod.image || null,
-        isVeg: typeof prod.isVeg === 'boolean' ? prod.isVeg : null,
-        collectionSlugs: Array.isArray(prod.collections) ? prod.collections : [],
-        isActive: !isDiagnostic,
-      },
-      create: {
-        id: prodId,
-        categoryId: catId,
-        name: prod.name,
-        brand: prod.brand || null,
-        description: prod.description || null,
-        image: prod.image || null,
-        requiresPrescription: Boolean(prod.requiresPrescription),
-        isVeg: typeof prod.isVeg === 'boolean' ? prod.isVeg : null,
-        collectionSlugs: Array.isArray(prod.collections) ? prod.collections : [],
-        isActive: !isDiagnostic,
-      },
-    });
-
     const variants =
       Array.isArray(prod.variants) && prod.variants.length > 0
         ? prod.variants
@@ -295,55 +401,95 @@ async function main() {
       seenSkus.add(sku);
 
       const parsedUnit = parseWeightToBaseUnits(v.size || prod.weightOrSize);
-      const variantRow = await prisma.productVariant.upsert({
-        where: { sku },
-        update: {
-          pricePaise: toPaise(v.price ?? prod.price),
-          mrpPaise: toPaise(v.originalPrice ?? prod.originalPrice ?? v.price ?? prod.price),
-        },
-        create: {
-          productId: prodId,
-          sku,
-          weightLabel: String(v.size || prod.weightOrSize || '1 pack'),
-          baseUnitQty: parsedUnit.qty,
-          baseUnitType: parsedUnit.unit,
-          pricePaise: toPaise(v.price ?? prod.price),
-          mrpPaise: toPaise(v.originalPrice ?? prod.originalPrice ?? v.price ?? prod.price),
-          isActive: !isDiagnostic,
-        },
+      variantRows.push({
+        productId: prodId,
+        sku,
+        weightLabel: String(v.size || prod.weightOrSize || '1 pack'),
+        baseUnitQty: parsedUnit.qty,
+        baseUnitType: parsedUnit.unit,
+        pricePaise: toPaise(v.price ?? prod.price),
+        mrpPaise: toPaise(v.originalPrice ?? prod.originalPrice ?? v.price ?? prod.price),
+        isActive: !isDiagnostic,
       });
-
-      const qty = Math.max(0, Number(v.stockCount ?? prod.stockCount ?? 25));
-      for (const wh of targetWarehouses) {
-        // update: {} strictly preserves live stockAvailable & stockReserved on repeated runs
-        await prisma.inventory.upsert({
-          where: {
-            warehouseId_variantId: {
-              warehouseId: wh.id,
-              variantId: variantRow.id,
-            },
-          },
-          update: {},
-          create: {
-            warehouseId: wh.id,
-            variantId: variantRow.id,
-            stockAvailable: qty,
-            stockReserved: 0,
-            lowStockThreshold: 5,
-          },
-        });
-      }
+      skuToQty.set(sku, Math.max(0, Number(v.stockCount ?? prod.stockCount ?? 25)));
     }
   }
 
+  const varBatches = chunk(variantRows, VARIANT_BATCH_SIZE);
+  let insertedVariants = 0;
+  for (let i = 0; i < varBatches.length; i++) {
+    const batch = varBatches[i];
+    const res = await withRetry(`variants.batch[${i + 1}/${varBatches.length}]`, () =>
+      prisma.productVariant.createMany({ data: batch, skipDuplicates: true })
+    );
+    insertedVariants += res.count;
+    const remaining = variantRows.length - Math.min(variantRows.length, (i + 1) * VARIANT_BATCH_SIZE);
+    console.log(
+      `[Seed]   Variant batch ${i + 1}/${varBatches.length}: +${res.count} inserted | remaining=${remaining} | elapsed=${formatElapsed(startedAt)}`
+    );
+  }
+
+  // Fetch all variant IDs for SKUs in snapshot so we can insert missing Inventory rows cleanly
+  const allDbVariants = await withRetry('variants.findAll', () =>
+    prisma.productVariant.findMany({
+      where: { sku: { in: Array.from(skuToQty.keys()) } },
+      select: { id: true, sku: true },
+    })
+  );
+
+  // Build Inventory rows (strictly skipDuplicates: true -> NEVER overwrites existing stockAvailable/stockReserved)
+  const inventoryRows: Array<{
+    warehouseId: string;
+    variantId: string;
+    stockAvailable: number;
+    stockReserved: number;
+    lowStockThreshold: number;
+  }> = [];
+  for (const v of allDbVariants) {
+    const qty = skuToQty.get(v.sku) ?? 25;
+    for (const wh of activeWarehouses) {
+      inventoryRows.push({
+        warehouseId: wh.id,
+        variantId: v.id,
+        stockAvailable: qty,
+        stockReserved: 0,
+        lowStockThreshold: 5,
+      });
+    }
+  }
+
+  const invBatches = chunk(inventoryRows, INVENTORY_BATCH_SIZE);
+  let insertedInventory = 0;
+  for (let i = 0; i < invBatches.length; i++) {
+    const batch = invBatches[i];
+    const res = await withRetry(`inventory.batch[${i + 1}/${invBatches.length}]`, () =>
+      prisma.inventory.createMany({ data: batch, skipDuplicates: true })
+    );
+    insertedInventory += res.count;
+    const remaining = inventoryRows.length - Math.min(inventoryRows.length, (i + 1) * INVENTORY_BATCH_SIZE);
+    console.log(
+      `[Seed]   Inventory batch ${i + 1}/${invBatches.length}: +${res.count} inserted | remaining=${remaining} | elapsed=${formatElapsed(startedAt)}`
+    );
+  }
+
+  // Final authoritative DB count verification
+  const [finalCats, finalActiveProds, finalInactiveProds, finalVariants, finalInv] =
+    await Promise.all([
+      prisma.category.count(),
+      prisma.product.count({ where: { isActive: true } }),
+      prisma.product.count({ where: { isActive: false } }),
+      prisma.productVariant.count(),
+      prisma.inventory.count(),
+    ]);
+
   console.log(
-    `[Seed] Completed! Upserted ${snapshot.categories.length} categories, ${storefrontCount} active storefront products (${snapshot.products.length} total incl. inactive diagnostic IDs), and ${roleDefs.length} roles.`
+    `[Seed] COMPLETED in ${formatElapsed(startedAt)} | inserted={products:${insertedProducts},variants:${insertedVariants},inventory:${insertedInventory}} | dbTotals={categories:${finalCats},activeProducts:${finalActiveProds},inactiveProducts:${finalInactiveProds},variants:${finalVariants},inventory:${finalInv}}`
   );
 }
 
 main()
   .catch((err) => {
-    console.error('[Seed] Error:', err);
+    console.error('[Seed] FATAL:', err?.message || err);
     process.exit(1);
   })
   .finally(async () => {
