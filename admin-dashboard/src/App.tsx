@@ -140,6 +140,7 @@ const AdminShell: React.FC = () => {
   const [announcements, setAnnouncements] = useState<AnnouncementDoc[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
   const [settings, setSettings] = useState<BusinessSettingsDoc>(DEFAULT_SETTINGS);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -153,6 +154,7 @@ const AdminShell: React.FC = () => {
     }
     if (!isFirebaseWebConfigured) {
       setDataLoading(true);
+      setDataError(null);
       try {
         const pgData = await fetchDashboardData();
         setProducts(pgData.products || []);
@@ -170,7 +172,9 @@ const AdminShell: React.FC = () => {
           setSettings({ ...DEFAULT_SETTINGS, ...pgData.settings });
         }
       } catch (err: unknown) {
-        notify('error', (err as { message?: string })?.message || 'Failed to load dashboard data from backend.');
+        const msg = (err as { message?: string })?.message || 'Failed to load dashboard data from backend.';
+        setDataError(msg);
+        notify('error', msg);
       } finally {
         setDataLoading(false);
       }
@@ -275,7 +279,18 @@ const AdminShell: React.FC = () => {
           orders={orders}
           products={products}
           customers={customers}
+          categoriesCount={categories.filter((c) => c.isActive !== false).length}
+          warehousesCount={serviceAreas.length}
+          activeCouponsCount={
+            coupons.filter((c) => {
+              if (!c.isActive) return false;
+              const exp = Date.parse(c.expiryDate || '');
+              return !Number.isFinite(exp) || Date.now() <= exp;
+            }).length
+          }
           loading={dataLoading}
+          error={dataError}
+          onRetry={refreshAll}
         />
       )}
       {safeModule === 'products' && (

@@ -6,14 +6,24 @@ interface DashboardPageProps {
   orders: OrderDoc[];
   products: ProductDoc[];
   customers: CustomerDoc[];
+  categoriesCount?: number;
+  warehousesCount?: number;
+  activeCouponsCount?: number;
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   orders,
   products,
   customers,
+  categoriesCount,
+  warehousesCount,
+  activeCouponsCount,
   loading,
+  error,
+  onRetry,
 }) => {
   const [range, setRange] = useState<'7d' | '30d' | 'all'>('30d');
 
@@ -115,7 +125,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   if (loading) {
     return (
       <div className="p-12 text-center text-sm font-semibold text-slate-500">
-        Loading live Firestore business metrics...
+        Loading live Azure PostgreSQL business metrics...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3">
+        <div className="text-sm font-extrabold text-red-700">Failed to load dashboard metrics</div>
+        <p className="text-xs text-slate-600">{error}</p>
+        {onRetry && (
+          <button
+            onClick={onRetry}
+            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+          >
+            Retry
+          </button>
+        )}
       </div>
     );
   }
@@ -128,6 +155,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     { label: "Today's Orders", value: metrics.todaysOrders, accent: 'text-emerald-600' },
     { label: 'Total Customers', value: metrics.totalCustomers, accent: 'text-slate-900' },
     { label: 'Active Products', value: metrics.totalProducts, accent: 'text-slate-900' },
+    ...(typeof categoriesCount === 'number'
+      ? [{ label: 'Active Categories', value: categoriesCount, accent: 'text-slate-900' }]
+      : []),
+    ...(typeof warehousesCount === 'number'
+      ? [{ label: 'Active Warehouses', value: warehousesCount, accent: 'text-slate-900' }]
+      : []),
+    ...(typeof activeCouponsCount === 'number'
+      ? [{ label: 'Active Coupons', value: activeCouponsCount, accent: 'text-emerald-700' }]
+      : []),
     { label: 'Pending Orders', value: metrics.pendingOrders, accent: 'text-amber-600' },
     { label: 'Delivered Orders', value: metrics.deliveredOrders, accent: 'text-emerald-600' },
     { label: 'Cancelled Orders', value: metrics.cancelledOrders, accent: 'text-red-600' },
@@ -217,7 +253,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
         <h2 className="text-sm font-extrabold text-slate-900 mb-3">Recent Orders</h2>
         {metrics.recentOrders.length === 0 ? (
-          <p className="text-xs text-slate-500 py-6 text-center">No orders recorded in Firestore yet.</p>
+          <p className="text-xs text-slate-500 py-6 text-center">No orders recorded in Azure PostgreSQL yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
