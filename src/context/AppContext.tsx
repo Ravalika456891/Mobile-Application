@@ -643,6 +643,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [hydrateCatalogFromBackend]);
 
   const syncData = useCallback(async () => {
+    if (isBackendConfigured()) {
+      await hydrateCatalogFromBackend();
+      return;
+    }
     try {
       setFirebaseStatus('Loading');
       setServerDataSource('Verifying Cloud Firestore server...');
@@ -653,7 +657,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
 
       if (result && Array.isArray(result.products) && result.products.length > 0) {
-        setProducts(result.products);
+        const filtered = result.products.filter(
+          (p: any) => p && p.isActive !== false && !isDeactivatedProductId(p.id)
+        );
+        if (filtered.length > 0) setProducts(filtered);
       }
       if (Array.isArray(fetchedCategories) && fetchedCategories.length > 0) {
         const mergedCats = CATEGORIES.map((baseCat) => {
@@ -724,9 +731,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       unsubProducts = subscribeToProducts(
         (liveProducts, meta) => {
-          if (!isMounted) return;
+          if (!isMounted || isBackendConfigured()) return;
           if (liveProducts && liveProducts.length > 0) {
-            setProducts(liveProducts);
+            const filtered = liveProducts.filter(
+              (p: any) => p && p.isActive !== false && !isDeactivatedProductId(p.id)
+            );
+            if (filtered.length > 0) setProducts(filtered);
           }
           setFirebaseStatus(meta.isFromServer ? 'Connected' : 'Offline');
           setServerDataSource(meta.serverDataSource);

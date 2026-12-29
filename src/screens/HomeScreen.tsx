@@ -178,9 +178,10 @@ export const HomeScreen: React.FC = () => {
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
 
-  // Clear home department product cache if catalog refreshes
+  // Clear home department and search caches whenever catalog refreshes from backend
   useEffect(() => {
     homeDeptCacheRef.current.clear();
+    searchCacheRef.current.clear();
   }, [products]);
 
   const isSearching = searchQuery.trim().length > 0;
