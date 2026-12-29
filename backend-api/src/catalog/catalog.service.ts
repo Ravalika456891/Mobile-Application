@@ -20,6 +20,8 @@ export class CatalogService {
 
   constructor(private readonly prisma: PrismaService) {
     const aliasCandidates = [
+      path.resolve(__dirname, '../../prisma/data/multilingualAliases.json'),
+      path.resolve(process.cwd(), 'prisma/data/multilingualAliases.json'),
       path.resolve(__dirname, '../../../src/data/multilingualAliases.json'),
       path.resolve(process.cwd(), '../src/data/multilingualAliases.json'),
       path.resolve(process.cwd(), 'src/data/multilingualAliases.json'),
