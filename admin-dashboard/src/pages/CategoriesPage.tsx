@@ -90,7 +90,7 @@ export const CategoriesPage: React.FC<CategoriesPageProps> = ({
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <p className="text-xs text-slate-500">
-          Category changes reflect automatically in the QuickMart mobile app via Firestore snapshots.
+          Category changes are saved to Azure PostgreSQL and reflected in the customer app on next catalog sync.
         </p>
         <button
           onClick={() =>

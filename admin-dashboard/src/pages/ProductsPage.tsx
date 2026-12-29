@@ -304,7 +304,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
         <strong>Image Registry Notice (Spark Plan):</strong> Products reference bundled mobile
         registry paths (e.g. <code>assets/images/fruits/apple.png</code>) or approved HTTPS URLs.
-        Uploading new binary images to Firebase Storage is disabled until paid storage is approved.
+        Uploading new binary images to cloud storage is disabled until paid storage is approved.
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

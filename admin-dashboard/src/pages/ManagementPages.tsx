@@ -87,7 +87,7 @@ export const CustomersPage: React.FC<{
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={5} className="p-8 text-center text-slate-500">
-                  No registered customers found in Firestore `users` yet.
+                  No registered customers found in Azure PostgreSQL yet.
                 </td>
               </tr>
             ) : (
