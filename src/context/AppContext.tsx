@@ -527,14 +527,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             typeof primaryVar?.mrpPaise === 'number'
               ? primaryVar.mrpPaise / 100
               : existing?.originalPrice ?? price;
-          const totalStock =
-            rawVars.length > 0
-              ? rawVars.reduce(
-                  (acc: number, v: any) =>
-                    acc + Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0),
-                  0
-                )
-              : existing?.stockCount ?? 0;
+          const computeVariantSellableStock = (v: any, preferredWarehouseId?: string): number => {
+            const inventories = Array.isArray(v?.inventories) ? v.inventories : [];
+            if (inventories.length > 0) {
+              if (preferredWarehouseId) {
+                const matched = inventories.find(
+                  (inv: any) => String(inv?.warehouseId || '') === String(preferredWarehouseId)
+                );
+                if (matched) {
+                  return Math.max(
+                    0,
+                    Number(matched?.stockAvailable ?? 0) - Number(matched?.stockReserved ?? 0)
+                  );
+                }
+              }
+              let maxSingleWarehouseStock = 0;
+              for (const inv of inventories) {
+                const net = Math.max(
+                  0,
+                  Number(inv?.stockAvailable ?? 0) - Number(inv?.stockReserved ?? 0)
+                );
+                if (net > maxSingleWarehouseStock) {
+                  maxSingleWarehouseStock = net;
+                }
+              }
+              return maxSingleWarehouseStock;
+            }
+            return Math.max(0, Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0));
+          };
 
           const mappedVariants: ProductVariant[] | undefined =
             rawVars.length > 0
@@ -543,7 +563,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     typeof v?.pricePaise === 'number' ? v.pricePaise / 100 : price;
                   const vMrp =
                     typeof v?.mrpPaise === 'number' ? v.mrpPaise / 100 : vPrice;
-                  const vStock = Number(v?.availableStock ?? v?.stockAvailable ?? v?.stockCount ?? 0);
+                  const vStock = computeVariantSellableStock(v);
                   return {
                     id: String(v.id || v.sku || `${id}-var`),
                     sku: v.sku ? String(v.sku) : undefined,
@@ -551,11 +571,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     weightOrSize: String(v.weightLabel || v.size || existing?.weightOrSize || '1 pack'),
                     price: vPrice,
                     originalPrice: vMrp,
-                    stockCount: Math.max(0, vStock),
+                    stock: vStock,
+                    stockCount: vStock,
                     inStock: vStock > 0,
                   } as ProductVariant;
                 })
               : existing?.variants;
+
+          const totalStock =
+            mappedVariants && mappedVariants.length > 0
+              ? mappedVariants.reduce((max: number, v: ProductVariant) => {
+                  const vs = Math.max(0, Number(v.stockCount ?? 0));
+                  return vs > max ? vs : max;
+                }, 0)
+              : existing?.stockCount ?? 0;
 
           const safeImage =
             typeof rp.image === 'string' && rp.image.trim().length > 0
