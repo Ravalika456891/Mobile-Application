@@ -177,15 +177,6 @@ export class AdminService {
   }
 
   async upsertCategory(adminUserId: string, actorRole: string, dto: AdminUpsertCategoryDto) {
-    if (!Number.isInteger(dto.pricePaise) || dto.pricePaise < 100) {
-      throw new BadRequestException('Selling price must be at least ₹1.00.');
-    }
-    if (!Number.isInteger(dto.mrpPaise) || dto.mrpPaise < dto.pricePaise) {
-      throw new BadRequestException(
-        `MRP (₹${(dto.mrpPaise / 100).toFixed(2)}) cannot be less than selling price (₹${(dto.pricePaise / 100).toFixed(2)}).`
-      );
-    }
-
     const safeImage = assertSafeProductImageUrl(dto.image);
     const category = await this.prisma.category.upsert({
       where: { id: dto.id },
