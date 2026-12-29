@@ -513,18 +513,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
       setCategories((prev) => {
-        const map = new Map<string, Category>();
-        for (const c of prev) map.set(String(c.id), c);
+        const localById = new Map<string, Category>();
+        for (const c of prev) localById.set(String(c.id), c);
+        const authoritative: Category[] = [];
+        const seen = new Set<string>();
         for (const rc of catRes.data as any[]) {
-          if (!rc?.id) continue;
+          if (!rc?.id || rc.isActive === false) continue;
           const id = String(rc.id);
-          const existing = map.get(id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const existing = localById.get(id);
           const subs = Array.isArray(rc.subcategories)
             ? rc.subcategories
                 .map((s: any) => (typeof s === 'string' ? s : String(s?.name || '')))
                 .filter(Boolean)
             : [];
-          map.set(id, {
+          authoritative.push({
             ...(existing || ({} as Category)),
             id: id as CategoryId,
             name: String(rc.name || existing?.name || id),
@@ -532,7 +536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             subcategories: subs.length > 0 ? subs : existing?.subcategories || [],
           } as Category);
         }
-        return Array.from(map.values());
+        return authoritative.length > 0 ? authoritative : prev;
       });
     }
 
