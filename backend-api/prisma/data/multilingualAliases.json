@@ -1,0 +1,298 @@
+[
+  {
+    "canonical": "rice",
+    "english": ["rice", "basmati rice", "sona masoori", "brown rice"],
+    "telugu": ["బియ్యం", "బాస్మతి బియ్యం", "సోనా మసూరి"],
+    "hindi": ["चावल", "बासमती चावल"],
+    "transliteration": ["biyyam", "biyam", "chawal", "chaval", "chaawal", "sona masuri"],
+    "categories": ["atta-rice-dal-grains", "rice-grains"]
+  },
+  {
+    "canonical": "milk",
+    "english": ["milk", "toned milk", "full cream milk", "cow milk"],
+    "telugu": ["పాలు", "ఆవు పాలు"],
+    "hindi": ["दूध", "गाय का दूध"],
+    "transliteration": ["paalu", "palu", "doodh", "dudh", "dhudh"],
+    "categories": ["dairy-bread-eggs", "dairy"]
+  },
+  {
+    "canonical": "tomato",
+    "english": ["tomato", "tomatoes", "red tomato", "desi tomato"],
+    "telugu": ["టమాటా", "టమోటా", "టమాటాలు"],
+    "hindi": ["टमाटर", "देशी टमाटर"],
+    "transliteration": ["tamata", "tamota", "tamatar", "tamaatar", "tomoto"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "onion",
+    "english": ["onion", "onions", "red onion", "shallots"],
+    "telugu": ["ఉల్లిపాయ", "ఉల్లిపాయలు", "ఉల్లి"],
+    "hindi": ["प्याज", "प्याज़", "कांदा"],
+    "transliteration": ["ullipaya", "ullipayalu", "ulli", "pyaz", "pyaaz", "piyaz", "kanda"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "potato",
+    "english": ["potato", "potatoes"],
+    "telugu": ["బంగాళాదుంప", "ఆలుగడ్డ", "ఉర్లగడ్డ"],
+    "hindi": ["आलू", "आलु"],
+    "transliteration": ["bangaladumpa", "alugadda", "urlagadda", "aloo", "alu", "aaloo", "poteto"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "toor dal",
+    "english": ["toor dal", "tur dal", "arhar dal", "pigeon pea", "dal", "lentils"],
+    "telugu": ["కందిపప్పు", "పప్పు"],
+    "hindi": ["अरहर दाल", "तूर दाल", "दाल"],
+    "transliteration": ["kandipappu", "kandi pappu", "pappu", "arhar dal", "toor daal", "tur daal", "daal"],
+    "categories": ["atta-rice-dal-grains", "rice-grains"]
+  },
+  {
+    "canonical": "eggs",
+    "english": ["egg", "eggs", "brown eggs", "white eggs"],
+    "telugu": ["గుడ్లు", "గుడ్డు", "కోడి గుడ్లు"],
+    "hindi": ["अंडे", "अंडा"],
+    "transliteration": ["gudlu", "guddu", "kodi gudlu", "ande", "anda", "anday"],
+    "categories": ["dairy-bread-eggs", "meat-seafood-eggs"]
+  },
+  {
+    "canonical": "curd",
+    "english": ["curd", "yogurt", "yoghurt", "dahi"],
+    "telugu": ["పెరుగు"],
+    "hindi": ["दही"],
+    "transliteration": ["perugu", "dahi", "dahee"],
+    "categories": ["dairy-bread-eggs", "dairy"]
+  },
+  {
+    "canonical": "spinach",
+    "english": ["spinach", "palak"],
+    "telugu": ["పాలకూర"],
+    "hindi": ["पालक"],
+    "transliteration": ["palakura", "paalakura", "palak", "paalak"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "wheat flour",
+    "english": ["wheat flour", "atta", "whole wheat", "chakki atta", "flour"],
+    "telugu": ["గోధుమ పిండి", "పిండి"],
+    "hindi": ["गेहूं का आटा", "आटा", "चक्की आटा"],
+    "transliteration": ["godhuma pindi", "godhumapindi", "gehu atta", "aata", "atta", "chaki atta"],
+    "categories": ["atta-rice-dal-grains", "rice-grains"]
+  },
+  {
+    "canonical": "paneer",
+    "english": ["paneer", "cottage cheese", "malai paneer"],
+    "telugu": ["పనీర్"],
+    "hindi": ["पनीर"],
+    "transliteration": ["paneer", "panir"],
+    "categories": ["dairy-bread-eggs", "dairy"]
+  },
+  {
+    "canonical": "butter",
+    "english": ["butter", "salted butter", "white butter"],
+    "telugu": ["వెన్న"],
+    "hindi": ["मक्खन", "बटर"],
+    "transliteration": ["venna", "makkhan", "makhan"],
+    "categories": ["dairy-bread-eggs", "dairy"]
+  },
+  {
+    "canonical": "ghee",
+    "english": ["ghee", "desi ghee", "cow ghee"],
+    "telugu": ["నెయ్యి", "ఆవు నెయ్యి"],
+    "hindi": ["घी", "देसी घी"],
+    "transliteration": ["neyyi", "neyi", "ghee", "desi ghee"],
+    "categories": ["cooking-oils-essentials", "dairy-bread-eggs"]
+  },
+  {
+    "canonical": "oil",
+    "english": ["cooking oil", "sunflower oil", "groundnut oil", "mustard oil", "oil"],
+    "telugu": ["నూనె", "వంట నూనె", "వేరుశెనగ నూనె"],
+    "hindi": ["तेल", "खाना पकाने का तेल", "सरसों का तेल"],
+    "transliteration": ["nune", "noone", "vanta nune", "tel", "sarson tel"],
+    "categories": ["cooking-oils-essentials", "cooking-essentials"]
+  },
+  {
+    "canonical": "sugar",
+    "english": ["sugar", "white sugar", "brown sugar"],
+    "telugu": ["చక్కెర", "పంచదార"],
+    "hindi": ["चीनी", "शक्कर"],
+    "transliteration": ["chakkera", "panchadara", "cheeni", "chini", "shakkar"],
+    "categories": ["cooking-oils-essentials", "atta-rice-dal-grains"]
+  },
+  {
+    "canonical": "salt",
+    "english": ["salt", "iodized salt", "rock salt"],
+    "telugu": ["ఉప్పు"],
+    "hindi": ["नमक", "सेंधा नमक"],
+    "transliteration": ["uppu", "namak"],
+    "categories": ["cooking-oils-essentials", "masala-spices"]
+  },
+  {
+    "canonical": "turmeric",
+    "english": ["turmeric", "turmeric powder", "haldi"],
+    "telugu": ["పసుపు"],
+    "hindi": ["हल्दी", "हल्दी पाउडर"],
+    "transliteration": ["pasupu", "haldi", "haldee"],
+    "categories": ["masala-spices"]
+  },
+  {
+    "canonical": "chilli",
+    "english": ["chilli", "chili", "red chilli", "green chilli", "mirchi"],
+    "telugu": ["మిరపకాయ", "పచ్చిమిర్చి", "కారం"],
+    "hindi": ["मिर्च", "हरी मिर्च", "लाल मिर्च"],
+    "transliteration": ["mirapakaya", "pachimirchi", "karam", "kaaram", "mirchi", "mirch", "lal mirch"],
+    "categories": ["masala-spices", "fruits-vegetables"]
+  },
+  {
+    "canonical": "garlic",
+    "english": ["garlic"],
+    "telugu": ["వెల్లుల్లి"],
+    "hindi": ["लहसुन"],
+    "transliteration": ["vellulli", "velulli", "lahsun", "lehsun"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "ginger",
+    "english": ["ginger"],
+    "telugu": ["అల్లం"],
+    "hindi": ["अदरक"],
+    "transliteration": ["allam", "adrak", "adhrak"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "coriander",
+    "english": ["coriander", "coriander leaves", "cilantro", "dhania"],
+    "telugu": ["కొత్తిమీర", "ధనియాలు"],
+    "hindi": ["धनिया", "हरा धनिया"],
+    "transliteration": ["kothimeera", "kothimira", "dhaniyalu", "dhania", "dhaniya"],
+    "categories": ["fruits-vegetables", "masala-spices"]
+  },
+  {
+    "canonical": "banana",
+    "english": ["banana", "bananas"],
+    "telugu": ["అరటిపండు", "అరటిపండ్లు"],
+    "hindi": ["केला", "केले"],
+    "transliteration": ["aratipandu", "arati", "kela", "kele"],
+    "categories": ["fruits-vegetables", "fruits"]
+  },
+  {
+    "canonical": "apple",
+    "english": ["apple", "apples"],
+    "telugu": ["ఆపిల్"],
+    "hindi": ["सेब"],
+    "transliteration": ["aapil", "seb", "saib"],
+    "categories": ["fruits-vegetables", "fruits"]
+  },
+  {
+    "canonical": "mango",
+    "english": ["mango", "mangoes"],
+    "telugu": ["మామిడిపండు", "మామిడి"],
+    "hindi": ["आम"],
+    "transliteration": ["mamidi", "mamidipandu", "aam"],
+    "categories": ["fruits-vegetables", "fruits"]
+  },
+  {
+    "canonical": "carrot",
+    "english": ["carrot", "carrots"],
+    "telugu": ["క్యారెట్"],
+    "hindi": ["गाजर"],
+    "transliteration": ["gajar", "gaajar"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "brinjal",
+    "english": ["brinjal", "eggplant", "aubergine"],
+    "telugu": ["వంకాయ"],
+    "hindi": ["बैंगन"],
+    "transliteration": ["vankaya", "vankaaya", "baingan", "bengan"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "okra",
+    "english": ["okra", "lady finger", "bhindi"],
+    "telugu": ["బెండకాయ"],
+    "hindi": ["भिंडी"],
+    "transliteration": ["bendakaya", "bhindi", "bhendi"],
+    "categories": ["fruits-vegetables", "vegetables"]
+  },
+  {
+    "canonical": "bread",
+    "english": ["bread", "brown bread", "white bread", "sandwich bread"],
+    "telugu": ["బ్రెడ్"],
+    "hindi": ["ब्रेड", "पाव"],
+    "transliteration": ["bred", "pav"],
+    "categories": ["dairy-bread-eggs", "biscuits-bakery"]
+  },
+  {
+    "canonical": "tea",
+    "english": ["tea", "tea powder", "green tea", "chai"],
+    "telugu": ["టీ", "టీ పొడి"],
+    "hindi": ["चाय", "चाय पत्ती"],
+    "transliteration": ["chai", "chaay", "tea podi", "chai patti"],
+    "categories": ["tea-coffee-breakfast", "beverages-drinks"]
+  },
+  {
+    "canonical": "coffee",
+    "english": ["coffee", "filter coffee", "instant coffee"],
+    "telugu": ["కాఫీ"],
+    "hindi": ["कॉफी"],
+    "transliteration": ["kafi", "kaafi"],
+    "categories": ["tea-coffee-breakfast", "beverages-drinks"]
+  },
+  {
+    "canonical": "almonds",
+    "english": ["almond", "almonds", "badam"],
+    "telugu": ["బాదం", "బాదం పప్పు"],
+    "hindi": ["बादाम"],
+    "transliteration": ["badam", "baadam", "badam pappu"],
+    "categories": ["dry-fruits-nuts-seeds"]
+  },
+  {
+    "canonical": "cashews",
+    "english": ["cashew", "cashews", "kaju"],
+    "telugu": ["జీడిపప్పు"],
+    "hindi": ["काजू"],
+    "transliteration": ["jeedipappu", "jidipappu", "kaju", "kaaju"],
+    "categories": ["dry-fruits-nuts-seeds"]
+  },
+  {
+    "canonical": "chicken",
+    "english": ["chicken", "chicken curry cut", "boneless chicken"],
+    "telugu": ["చికెన్", "కోడి మాంసం"],
+    "hindi": ["चिकन", "मुर्गा"],
+    "transliteration": ["kodi mamsam", "murga", "chiken"],
+    "categories": ["meat-seafood-eggs"]
+  },
+  {
+    "canonical": "oats",
+    "english": ["oats", "rolled oats", "masala oats"],
+    "telugu": ["ఓట్స్"],
+    "hindi": ["ओट्स"],
+    "transliteration": ["oats", "ots"],
+    "categories": ["tea-coffee-breakfast", "atta-rice-dal-grains"]
+  },
+  {
+    "canonical": "poha",
+    "english": ["poha", "flattened rice", "aval"],
+    "telugu": ["అటుకులు"],
+    "hindi": ["पोहा"],
+    "transliteration": ["atukulu", "poha"],
+    "categories": ["tea-coffee-breakfast", "atta-rice-dal-grains"]
+  },
+  {
+    "canonical": "soap",
+    "english": ["soap", "bath soap", "body wash"],
+    "telugu": ["సబ్బు"],
+    "hindi": ["साबुन"],
+    "transliteration": ["sabbu", "sabun", "saabun"],
+    "categories": ["personal-care", "home-care-cleaning"]
+  },
+  {
+    "canonical": "shampoo",
+    "english": ["shampoo", "hair wash"],
+    "telugu": ["షాంపూ"],
+    "hindi": ["शैम्पू"],
+    "transliteration": ["shampu", "shampoo"],
+    "categories": ["personal-care"]
+  }
+]

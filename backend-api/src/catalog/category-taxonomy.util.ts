@@ -144,6 +144,8 @@ function loadTaxonomyData(): TaxonomyData {
   };
 
   const candidates = [
+    path.resolve(__dirname, '../../prisma/data/masterCatalog80.json'),
+    path.resolve(process.cwd(), 'prisma/data/masterCatalog80.json'),
     path.resolve(__dirname, '../../../src/data/masterCatalog80.json'),
     path.resolve(process.cwd(), '../src/data/masterCatalog80.json'),
     path.resolve(process.cwd(), 'src/data/masterCatalog80.json'),

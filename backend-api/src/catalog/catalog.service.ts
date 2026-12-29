@@ -20,6 +20,8 @@ export class CatalogService {
 
   constructor(private readonly prisma: PrismaService) {
     const aliasCandidates = [
+      path.resolve(__dirname, '../../prisma/data/multilingualAliases.json'),
+      path.resolve(process.cwd(), 'prisma/data/multilingualAliases.json'),
       path.resolve(__dirname, '../../../src/data/multilingualAliases.json'),
       path.resolve(process.cwd(), '../src/data/multilingualAliases.json'),
       path.resolve(process.cwd(), 'src/data/multilingualAliases.json'),
@@ -310,7 +312,7 @@ export class CatalogService {
         variants: { where: { isActive: true }, include: { inventories: true } },
       },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product || !product.isActive) throw new NotFoundException('Product not found.');
     return product;
   }
 
@@ -323,7 +325,7 @@ export class CatalogService {
       where: { id: productId },
       include: { variants: { where: { isActive: true } } },
     });
-    if (!target) throw new NotFoundException('Product not found.');
+    if (!target || !target.isActive) throw new NotFoundException('Product not found.');
     if (target.requiresPrescription) {
       return {
         targetId: target.id,
@@ -439,5 +441,29 @@ export class CatalogService {
       count: scored.length,
       results: sliced,
     };
+  }
+
+  async listActiveCoupons() {
+    const coupons = await this.prisma.coupon.findMany({
+      where: {
+        isActive: true,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { code: 'asc' },
+    });
+
+    return coupons.map((c) => ({
+      code: c.code,
+      discountType: c.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discountValue: c.discountValue,
+      minOrderValue: Math.round(c.minOrderPaise / 100),
+      maxDiscount: Math.round(c.maxDiscPaise / 100),
+      expiryDate: c.expiresAt.toISOString(),
+      usageLimit: c.usageLimit,
+      usedCount: c.usedCount,
+      isActive: c.isActive,
+      isTestCoupon: c.isTestCoupon,
+      description: c.description || '',
+    }));
   }
 }

@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -27,6 +33,32 @@ export class AdminService {
       select: { id: true },
     });
     const categoryId = resolvedCat?.id || dto.categoryId;
+
+    // Duplicate prevention: reject creating a brand-new product ID when an active
+    // product with the same normalized name (and brand, if provided) already exists.
+    const existingById = await this.prisma.product.findUnique({
+      where: { id: dto.id },
+      select: { id: true },
+    });
+    if (!existingById) {
+      const normalizedName = String(dto.name || '').trim();
+      const normalizedBrand = dto.brand ? String(dto.brand).trim() : null;
+      const possibleDup = await this.prisma.product.findFirst({
+        where: {
+          isActive: true,
+          name: { equals: normalizedName, mode: 'insensitive' },
+          ...(normalizedBrand
+            ? { brand: { equals: normalizedBrand, mode: 'insensitive' } }
+            : {}),
+        },
+        select: { id: true, name: true, brand: true, categoryId: true },
+      });
+      if (possibleDup) {
+        throw new ConflictException(
+          `Duplicate product detected: active product "${possibleDup.id}" (${possibleDup.name}) already exists in category "${possibleDup.categoryId}". Update the existing product or add a variant instead.`
+        );
+      }
+    }
 
     const product = await this.prisma.product.upsert({
       where: { id: dto.id },
