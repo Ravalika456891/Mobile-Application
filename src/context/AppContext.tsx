@@ -466,14 +466,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCatalogSyncState('loading');
     setCatalogSyncError(null);
 
-    const [catRes, prodRes] = await Promise.all([
+    const [catRes, prodRes, couponRes] = await Promise.all([
       QuickMartBackendApi.getCategories(signal).catch(() => null),
       QuickMartBackendApi.getAllProductsPaginated({ pageSize: 100, timeoutMs: 15000, signal }).catch(
         () => null
       ),
+      QuickMartBackendApi.listCoupons(signal).catch(() => null),
     ]);
 
     if (signal?.aborted || prodRes?.aborted) return;
+
+    if (couponRes?.ok && Array.isArray(couponRes.data)) {
+      setAvailableCoupons(couponRes.data as FirestoreCoupon[]);
+    }
 
     if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
       setCategories((prev) => {
@@ -1302,12 +1307,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             await completeCustomerPostAuth(localSession, hydratedGuest);
           }
         }
-        // Load coupons from Firestore `coupons` collection (falls back to testCoupons.json)
-        fetchCouponsFromFirestore()
-          .then((list) => {
-            if (list && list.length > 0) setAvailableCoupons(list);
-          })
-          .catch(() => { });
+        // Load coupons from Azure backend when configured (falls back safely to testCoupons.json)
+        if (isBackendConfigured()) {
+          QuickMartBackendApi.listCoupons()
+            .then((res) => {
+              if (res?.ok && Array.isArray(res.data)) {
+                setAvailableCoupons(res.data as FirestoreCoupon[]);
+              }
+            })
+            .catch(() => {});
+        } else {
+          fetchCouponsFromFirestore()
+            .then((list) => {
+              if (list && list.length > 0) setAvailableCoupons(list);
+            })
+            .catch(() => { });
+        }
         await refreshInventoryReport();
       } catch (e) {
         console.warn('Session init warning:', e);
@@ -2930,6 +2945,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return wishlist.includes(productId);
   };
 
+  // Auto-clear applied coupon if cart becomes empty or drops below minimum order value
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    if (cart.length === 0) {
+      setAppliedCoupon(null);
+      return;
+    }
+    const subtotalPaise = cart.reduce((sum, item) => {
+      const unitPaise = toPaise(item.selectedVariant ? item.selectedVariant.price : item.product.price);
+      return sum + unitPaise * item.quantity;
+    }, 0);
+    const check = evaluateCouponPreview(appliedCoupon, subtotalPaise);
+    if (!check.valid) {
+      const removedCode = appliedCoupon.code;
+      setAppliedCoupon(null);
+      showToast(check.reason || `Coupon ${removedCode} removed because it is no longer eligible.`);
+    }
+  }, [cart, appliedCoupon]);
+
   const applyCoupon = (code: string): boolean => {
     const cleanCode = String(code || '').trim().toUpperCase();
     const coupon = availableCoupons.find((c) => c.code.toUpperCase() === cleanCode);
@@ -2946,8 +2980,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(evalRes.reason || 'Coupon is not eligible for this order');
       return false;
     }
+
     setAppliedCoupon(coupon);
-    showToast(`Coupon ${coupon.code} applied! Preview savings: ${formatPaise(evalRes.discountPaise)}`);
+    if (isBackendConfigured() && authProviderRef.current === 'backend') {
+      QuickMartBackendApi.validateCoupon(cleanCode, subtotalPaise)
+        .then((res) => {
+          if (res.ok && res.data) {
+            if (!res.data.valid) {
+              setAppliedCoupon((prev) =>
+                prev && prev.code.toUpperCase() === cleanCode ? null : prev
+              );
+              showToast(res.data.reason || `Coupon ${cleanCode} is not eligible.`);
+            } else {
+              showToast(
+                `Coupon ${cleanCode} verified! Savings: ${formatPaise(res.data.discountPaise)}`
+              );
+            }
+          }
+        })
+        .catch(() => {});
+      showToast(`Validating coupon ${coupon.code}...`);
+    } else {
+      showToast(
+        `Coupon ${coupon.code} preview applied (${formatPaise(evalRes.discountPaise)} off) — log in at checkout to confirm eligibility`
+      );
+    }
     return true;
   };
 

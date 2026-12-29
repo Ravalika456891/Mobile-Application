@@ -489,6 +489,19 @@ export const QuickMartBackendApi = {
   upsertCartItem: (variantId: string, quantity: number) =>
     apiRequest('/cart/items', { method: 'PUT', body: { variantId, quantity } }),
   clearCart: () => apiRequest('/cart', { method: 'DELETE' }),
+  listCoupons: (signal?: AbortSignal) =>
+    apiRequest<any[]>('/coupons', { auth: false, signal }),
+  validateCoupon: (code: string, subtotalPaise: number) =>
+    apiRequest<{
+      valid: boolean;
+      discountPaise: number;
+      couponCode?: string;
+      usageLimit?: number;
+      reason?: string;
+    }>('/checkout/validate-coupon', {
+      method: 'POST',
+      body: { code, subtotalPaise },
+    }),
   previewCheckout: (payload: any) =>
     apiRequest('/checkout/preview', { method: 'POST', body: payload }),
   createOrder: (payload: any, idempotencyKey: string) =>
