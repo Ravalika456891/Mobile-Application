@@ -13,6 +13,12 @@ export class CatalogController {
     return this.catalogService.listCategories();
   }
 
+  @Get('coupons')
+  @Header('Cache-Control', 'no-store')
+  listCoupons() {
+    return this.catalogService.listActiveCoupons();
+  }
+
   @Get('products')
   @Header('Cache-Control', 'no-store')
   listProducts(

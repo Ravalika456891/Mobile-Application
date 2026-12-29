@@ -442,4 +442,28 @@ export class CatalogService {
       results: sliced,
     };
   }
+
+  async listActiveCoupons() {
+    const coupons = await this.prisma.coupon.findMany({
+      where: {
+        isActive: true,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { code: 'asc' },
+    });
+
+    return coupons.map((c) => ({
+      code: c.code,
+      discountType: c.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discountValue: c.discountValue,
+      minOrderValue: Math.round(c.minOrderPaise / 100),
+      maxDiscount: Math.round(c.maxDiscPaise / 100),
+      expiryDate: c.expiresAt.toISOString(),
+      usageLimit: c.usageLimit,
+      usedCount: c.usedCount,
+      isActive: c.isActive,
+      isTestCoupon: c.isTestCoupon,
+      description: c.description || '',
+    }));
+  }
 }
