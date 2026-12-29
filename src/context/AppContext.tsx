@@ -444,9 +444,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authInitializing, setAuthInitializing] = useState<boolean>(true);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
 
-  const [products, setProducts] = useState<Product[]>(() =>
-    PRODUCTS.filter((p) => !isDeactivatedProductId(p.id))
-  );
+  const LAST_SYNCED_CATALOG_KEY = 'quickmart_last_synced_catalog_v1';
+
+  const loadLastSyncedCatalog = (): Product[] | null => {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(LAST_SYNCED_CATALOG_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.products) || parsed.products.length === 0) return null;
+      return parsed.products.filter(
+        (p: any) => p && p.id && p.isActive !== false && !isDeactivatedProductId(p.id)
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const [products, setProducts] = useState<Product[]>(() => {
+    if (isBackendConfigured()) {
+      const cached = loadLastSyncedCatalog();
+      if (cached && cached.length > 0) return cached;
+    }
+    return PRODUCTS.filter((p) => !isDeactivatedProductId(p.id));
+  });
   const [categories, setCategories] = useState<Category[]>(CATEGORIES);
   const [firebaseStatus, setFirebaseStatus] = useState<'Connected' | 'Loading' | 'Offline' | 'Error'>('Loading');
   const [serverDataSource, setServerDataSource] = useState<string>('Connecting to Cloud Firestore...');
@@ -620,7 +641,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } as Product);
         }
 
-        return synced.length > 0 ? synced : prev;
+        const nextList = synced.length > 0 ? synced : prev;
+        if (synced.length > 0) {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(
+                LAST_SYNCED_CATALOG_KEY,
+                JSON.stringify({ syncedAt: new Date().toISOString(), products: synced })
+              );
+            }
+          } catch {
+            // Non-fatal: quota exceeded or non-web runtime
+          }
+        }
+        return nextList;
       });
       setCatalogSyncState('synced');
       setCatalogSyncError(null);
