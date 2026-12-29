@@ -82,19 +82,33 @@ export const getFirebaseFunctions = () => {
  * Diagnostics & status checker for the Firebase native connection.
  */
 export const getFirebaseStatus = () => {
-  const apps = getApps();
-  const isInitialized = apps.length > 0;
-  return {
-    initialized: isInitialized,
-    appName: isInitialized ? apps[0].name : null,
-    projectId: FIREBASE_CONFIG.projectId,
-    packageName: FIREBASE_CONFIG.packageName,
-    servicesAvailable: {
-      auth: true,
-      firestore: true,
-      functions: true,
-    },
-  };
+  try {
+    const apps = getApps();
+    const isInitialized = apps.length > 0;
+    return {
+      initialized: isInitialized,
+      appName: isInitialized ? apps[0].name : null,
+      projectId: FIREBASE_CONFIG.projectId,
+      packageName: FIREBASE_CONFIG.packageName,
+      servicesAvailable: {
+        auth: isInitialized,
+        firestore: isInitialized,
+        functions: isInitialized,
+      },
+    };
+  } catch {
+    return {
+      initialized: false,
+      appName: null,
+      projectId: FIREBASE_CONFIG.projectId,
+      packageName: FIREBASE_CONFIG.packageName,
+      servicesAvailable: {
+        auth: false,
+        firestore: false,
+        functions: false,
+      },
+    };
+  }
 };
 
 export default {
