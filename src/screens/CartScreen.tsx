@@ -270,7 +270,11 @@ export const CartScreen: React.FC = () => {
     );
   }
 
-  const activeCoupons = availableCoupons.filter((c) => c.isActive);
+  const activeCoupons = availableCoupons.filter((c) => {
+    if (!c.isActive) return false;
+    const expiryMs = Date.parse(c.expiryDate);
+    return !Number.isFinite(expiryMs) || Date.now() <= expiryMs;
+  });
 
   return (
     <View style={styles.container}>
@@ -984,7 +988,7 @@ export const CartScreen: React.FC = () => {
               <Text style={styles.testCouponBadgeText}>TEST COUPONS</Text>
             </View>
           </View>
-          {appliedCoupon ? (
+          {appliedCoupon && billBreakdown.couponDiscountPaise > 0 ? (
             <View style={styles.appliedCouponRow}>
               <View style={styles.appliedCouponLeft}>
                 <Icon name="ticket" size={16} color="#10B981" />

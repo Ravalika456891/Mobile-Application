@@ -44,8 +44,10 @@ import testCouponsData from '../data/testCoupons.json';
 import {
   calculateBillBreakdown,
   evaluateCouponPreview,
+  filterActiveUnexpiredCoupons,
   formatPaise,
   fromPaise,
+  revalidateAppliedCoupon,
   toPaise,
 } from '../services/billingService';
 import {
@@ -477,7 +479,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (signal?.aborted || prodRes?.aborted) return;
 
     if (couponRes?.ok && Array.isArray(couponRes.data)) {
-      setAvailableCoupons(couponRes.data as FirestoreCoupon[]);
+      const liveCoupons = filterActiveUnexpiredCoupons(couponRes.data as FirestoreCoupon[]);
+      availableCouponsRef.current = liveCoupons;
+      setAvailableCoupons(liveCoupons);
     }
 
     if (catRes?.ok && Array.isArray(catRes.data) && catRes.data.length > 0) {
@@ -916,9 +920,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cartSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const [cartSyncStatus, setCartSyncStatus] = useState<'guest-local' | 'synced' | 'offline-cache'>('guest-local');
-  const [availableCoupons, setAvailableCoupons] = useState<FirestoreCoupon[]>(
-    (testCouponsData.coupons || []) as FirestoreCoupon[]
+  const [availableCoupons, setAvailableCoupons] = useState<FirestoreCoupon[]>(() =>
+    isBackendConfigured()
+      ? []
+      : filterActiveUnexpiredCoupons(testCouponsData.coupons as FirestoreCoupon[])
   );
+  const availableCouponsRef = useRef<FirestoreCoupon[]>(availableCoupons);
+  availableCouponsRef.current = availableCoupons;
   const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
   const [checkoutAuthPromptVisible, setCheckoutAuthPromptVisible] = useState<boolean>(false);
   const [checkoutAuthPromptContext, setCheckoutAuthPromptContext] = useState<{
@@ -944,6 +952,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingCheckoutIdempotencyKeyRef = useRef<string | null>(null);
   pendingCheckoutIdempotencyKeyRef.current = pendingCheckoutIdempotencyKey;
   const appliedCouponRef = useRef<FirestoreCoupon | null>(null);
+  const couponValidationSeqRef = useRef<number>(0);
+  const lastCouponRemovalNoticeRef = useRef<string | null>(null);
   const openCheckoutAfterAddressSaveRef = useRef<boolean>(false);
   const pendingMergeContextRef = useRef<{
     customerKey: string;
@@ -1307,19 +1317,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             await completeCustomerPostAuth(localSession, hydratedGuest);
           }
         }
-        // Load coupons from Azure backend when configured (falls back safely to testCoupons.json)
+        // Load coupons from Azure backend when configured (falls back safely only when backend is disabled)
         if (isBackendConfigured()) {
           QuickMartBackendApi.listCoupons()
             .then((res) => {
               if (res?.ok && Array.isArray(res.data)) {
-                setAvailableCoupons(res.data as FirestoreCoupon[]);
+                const liveCoupons = filterActiveUnexpiredCoupons(res.data as FirestoreCoupon[]);
+                availableCouponsRef.current = liveCoupons;
+                setAvailableCoupons(liveCoupons);
               }
             })
             .catch(() => {});
         } else {
           fetchCouponsFromFirestore()
             .then((list) => {
-              if (list && list.length > 0) setAvailableCoupons(list);
+              if (list && list.length > 0) {
+                const activeList = filterActiveUnexpiredCoupons(list);
+                availableCouponsRef.current = activeList;
+                setAvailableCoupons(activeList);
+              }
             })
             .catch(() => { });
         }
@@ -2666,6 +2682,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nextCart = prev.filter((item) => item !== targetEntry);
       cartRef.current = nextCart;
       setCart(nextCart);
+      syncAppliedCouponEligibility(nextCart);
       scheduleRemoteCartLineSync(liveProd.id, targetEntry.selectedVariant?.id, 0);
       return;
     }
@@ -2696,6 +2713,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     cartRef.current = nextCart;
     setCart(nextCart);
+    syncAppliedCouponEligibility(nextCart);
     scheduleRemoteCartLineSync(liveProd.id, variant?.id, nextQty);
 
     if (cleanTarget > hardCap) {
@@ -2945,35 +2963,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return wishlist.includes(productId);
   };
 
-  // Auto-clear applied coupon if cart becomes empty or drops below minimum order value
+  const syncAppliedCouponEligibility = useCallback(
+    (nextCart: CartItem[], nextAvailableCoupons?: FirestoreCoupon[]) => {
+      const current = appliedCouponRef.current;
+      if (!current) return;
+
+      const list = nextAvailableCoupons ?? availableCouponsRef.current;
+      const result = revalidateAppliedCoupon(current, nextCart, list);
+
+      if (!result.nextCoupon) {
+        couponValidationSeqRef.current += 1;
+        appliedCouponRef.current = null;
+        setAppliedCoupon(null);
+
+        if (result.shouldNotify && result.reason) {
+          const noticeKey = `${result.removedCode || current.code}::${result.reason}`;
+          if (lastCouponRemovalNoticeRef.current !== noticeKey) {
+            lastCouponRemovalNoticeRef.current = noticeKey;
+            showToast(result.reason);
+          }
+        }
+      } else if (result.metadataUpdated) {
+        appliedCouponRef.current = result.nextCoupon;
+        setAppliedCoupon(result.nextCoupon);
+      }
+    },
+    []
+  );
+
+  // Revalidate applied coupon whenever cart, live coupons, or applied coupon state changes
   useEffect(() => {
     if (!appliedCoupon) return;
-    if (cart.length === 0) {
-      setAppliedCoupon(null);
-      return;
-    }
-    const subtotalPaise = cart.reduce((sum, item) => {
-      const unitPaise = toPaise(item.selectedVariant ? item.selectedVariant.price : item.product.price);
-      return sum + unitPaise * item.quantity;
-    }, 0);
-    const check = evaluateCouponPreview(appliedCoupon, subtotalPaise);
-    if (!check.valid) {
-      const removedCode = appliedCoupon.code;
-      setAppliedCoupon(null);
-      showToast(check.reason || `Coupon ${removedCode} removed because it is no longer eligible.`);
-    }
-  }, [cart, appliedCoupon]);
+    syncAppliedCouponEligibility(cart, availableCoupons);
+  }, [cart, availableCoupons, appliedCoupon, syncAppliedCouponEligibility]);
 
   const applyCoupon = (code: string): boolean => {
     const cleanCode = String(code || '').trim().toUpperCase();
-    const coupon = availableCoupons.find((c) => c.code.toUpperCase() === cleanCode);
+    const coupon = availableCouponsRef.current.find((c) => c.code.toUpperCase() === cleanCode);
     if (!coupon) {
       showToast(`Coupon "${cleanCode}" not found`);
       return false;
     }
-    const subtotalPaise = cart.reduce((sum, item) => {
+    const subtotalPaise = cartRef.current.reduce((sum, item) => {
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (qty === 0) return sum;
       const unitPaise = toPaise(item.selectedVariant ? item.selectedVariant.price : item.product.price);
-      return sum + unitPaise * item.quantity;
+      return sum + unitPaise * qty;
     }, 0);
     const evalRes = evaluateCouponPreview(coupon, subtotalPaise);
     if (!evalRes.valid) {
@@ -2981,16 +3016,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 
+    const requestSeq = ++couponValidationSeqRef.current;
+    lastCouponRemovalNoticeRef.current = null;
+    appliedCouponRef.current = coupon;
     setAppliedCoupon(coupon);
+
     if (isBackendConfigured() && authProviderRef.current === 'backend') {
       QuickMartBackendApi.validateCoupon(cleanCode, subtotalPaise)
         .then((res) => {
+          // Ignore stale responses if cart or coupon changed while request was in flight
+          if (requestSeq !== couponValidationSeqRef.current) return;
           if (res.ok && res.data) {
             if (!res.data.valid) {
-              setAppliedCoupon((prev) =>
-                prev && prev.code.toUpperCase() === cleanCode ? null : prev
-              );
-              showToast(res.data.reason || `Coupon ${cleanCode} is not eligible.`);
+              appliedCouponRef.current = null;
+              setAppliedCoupon(null);
+              const reason = res.data.reason || `Coupon ${cleanCode} is not eligible.`;
+              lastCouponRemovalNoticeRef.current = `${cleanCode}::${reason}`;
+              showToast(reason);
             } else {
               showToast(
                 `Coupon ${cleanCode} verified! Savings: ${formatPaise(res.data.discountPaise)}`
@@ -3009,6 +3051,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const removeCoupon = () => {
+    couponValidationSeqRef.current += 1;
+    lastCouponRemovalNoticeRef.current = null;
+    appliedCouponRef.current = null;
     setAppliedCoupon(null);
     showToast('Coupon removed');
   };
