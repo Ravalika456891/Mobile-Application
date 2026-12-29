@@ -312,7 +312,7 @@ export class CatalogService {
         variants: { where: { isActive: true }, include: { inventories: true } },
       },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product || !product.isActive) throw new NotFoundException('Product not found.');
     return product;
   }
 
@@ -325,7 +325,7 @@ export class CatalogService {
       where: { id: productId },
       include: { variants: { where: { isActive: true } } },
     });
-    if (!target) throw new NotFoundException('Product not found.');
+    if (!target || !target.isActive) throw new NotFoundException('Product not found.');
     if (target.requiresPrescription) {
       return {
         targetId: target.id,
