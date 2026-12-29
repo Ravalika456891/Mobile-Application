@@ -4,6 +4,7 @@ import { db, isFirebaseWebConfigured } from '../services/firebase';
 import { updateOrderStatusApi } from '../services/adminApi';
 import { AdminUserSession, OrderDoc } from '../types/admin';
 import { formatInr, logAdminAction } from '../services/adminFirestore';
+import { ConfirmDialog } from '../components/Layout';
 
 const ALLOWED_NEXT: Record<string, string[]> = {
   Pending: ['Awaiting Payment', 'Confirmed', 'Cancellation Requested', 'Cancelled'],
@@ -42,10 +43,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
   const [selectedOrder, setSelectedOrder] = useState<OrderDoc | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<OrderDoc | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  const visible = orders.filter((o) => {
+  const filtered = orders.filter((o) => {
     if (statusFilter !== 'ALL' && o.orderStatus !== statusFilter) return false;
     if (paymentFilter !== 'ALL' && o.paymentStatus !== paymentFilter) return false;
     if (searchQuery.trim()) {
@@ -59,6 +63,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     }
     return true;
   });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleTransition = async (order: OrderDoc, nextStatus: string) => {
     setUpdatingId(order.orderId);
@@ -99,13 +106,19 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         <input
           type="text"
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search order ID or customer..."
           className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs w-64"
         />
         <select
           value={paymentFilter}
-          onChange={(e) => setPaymentFilter(e.target.value)}
+          onChange={(e) => {
+            setPaymentFilter(e.target.value);
+            setPage(1);
+          }}
           className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
         >
           <option value="ALL">All Payment Statuses</option>
@@ -121,7 +134,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           (st) => (
             <button
               key={st}
-              onClick={() => setStatusFilter(st)}
+              onClick={() => {
+                setStatusFilter(st);
+                setPage(1);
+              }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
                 statusFilter === st
                   ? 'bg-emerald-600 text-white border-emerald-600'
@@ -190,7 +206,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                         <button
                           key={ns}
                           disabled={updatingId === o.orderId}
-                          onClick={() => handleTransition(o, ns)}
+                          onClick={() =>
+                            ns === 'Cancelled' ? setCancelTarget(o) : handleTransition(o, ns)
+                          }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                             ns === 'Cancelled'
                               ? 'bg-red-50 text-red-700 border border-red-200'
@@ -207,6 +225,30 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             )}
           </tbody>
         </table>
+        <div className="px-4 py-3 flex items-center justify-between border-t border-slate-100 text-xs">
+          <span className="text-slate-500">
+            Showing {visible.length} of {filtered.length} orders
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1 rounded-lg border border-slate-200 font-bold disabled:opacity-40"
+            >
+              Prev
+            </button>
+            <span className="font-bold">
+              {safePage} / {totalPages}
+            </span>
+            <button
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1 rounded-lg border border-slate-200 font-bold disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {selectedOrder && (
@@ -245,6 +287,18 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title={`Cancel Order #${cancelTarget?.orderId || ''}`}
+        message="Cancelling this order atomically restores all item quantities back to warehouse inventory and writes an audit log entry."
+        confirmLabel="Cancel Order"
+        onConfirm={async () => {
+          const target = cancelTarget;
+          setCancelTarget(null);
+          if (target) await handleTransition(target, 'Cancelled');
+        }}
+        onCancel={() => setCancelTarget(null)}
+      />
     </div>
   );
 };
