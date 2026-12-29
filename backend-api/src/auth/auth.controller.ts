@@ -38,7 +38,7 @@ export class AuthController {
   }
 
   @Post('admin/login')
-  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   adminLogin(@Body() dto: LoginDto) {
     return this.authService.login(dto, 'admin');
   }
