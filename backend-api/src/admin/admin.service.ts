@@ -10,6 +10,7 @@ import { AuditService } from '../common/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { assertValidOrderTransition } from '../commerce/order-lifecycle.util';
 import { ADMIN_ROLE_CODES, resolveEffectiveAdminAccess } from './rbac.util';
+import { assertSafeProductImageUrl } from './image-validation.util';
 import {
   AdminAdjustInventoryByProductDto,
   AdminAdjustInventoryDto,
@@ -60,6 +61,8 @@ export class AdminService {
       }
     }
 
+    const safeImage = assertSafeProductImageUrl(dto.image);
+
     const product = await this.prisma.product.upsert({
       where: { id: dto.id },
       update: {
@@ -67,7 +70,7 @@ export class AdminService {
         name: dto.name,
         brand: dto.brand || null,
         ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.image !== undefined ? { image: dto.image } : {}),
+        ...(safeImage !== undefined ? { image: safeImage || null } : {}),
         requiresPrescription: Boolean(dto.requiresPrescription),
         ...(dto.isActive !== undefined ? { isActive: Boolean(dto.isActive) } : {}),
       },
@@ -77,7 +80,7 @@ export class AdminService {
         name: dto.name,
         brand: dto.brand || null,
         description: dto.description || null,
-        image: dto.image || null,
+        image: safeImage || null,
         requiresPrescription: Boolean(dto.requiresPrescription),
         isActive: dto.isActive !== undefined ? Boolean(dto.isActive) : true,
       },
@@ -165,11 +168,12 @@ export class AdminService {
   }
 
   async upsertCategory(adminUserId: string, actorRole: string, dto: AdminUpsertCategoryDto) {
+    const safeImage = assertSafeProductImageUrl(dto.image);
     const category = await this.prisma.category.upsert({
       where: { id: dto.id },
       update: {
         name: dto.name,
-        image: dto.image || null,
+        ...(safeImage !== undefined ? { image: safeImage || null } : {}),
         description: dto.description || null,
         ...(dto.displayOrder !== undefined ? { displayOrder: dto.displayOrder } : {}),
         ...(dto.isActive !== undefined ? { isActive: Boolean(dto.isActive) } : {}),
@@ -177,7 +181,7 @@ export class AdminService {
       create: {
         id: dto.id,
         name: dto.name,
-        image: dto.image || null,
+        image: safeImage || null,
         description: dto.description || null,
         displayOrder: dto.displayOrder ?? 0,
         isActive: dto.isActive !== undefined ? Boolean(dto.isActive) : true,

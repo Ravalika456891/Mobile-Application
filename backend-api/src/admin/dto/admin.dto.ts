@@ -170,3 +170,9 @@ export class AdminUpsertCouponDto {
   @IsString()
   description?: string;
 }
+
+export class AdminValidateImageDto {
+  @IsString()
+  @MaxLength(2048)
+  url: string;
+}

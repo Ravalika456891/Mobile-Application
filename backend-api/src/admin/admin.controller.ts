@@ -12,7 +12,9 @@ import {
   AdminUpsertCategoryDto,
   AdminUpsertCouponDto,
   AdminUpsertProductDto,
+  AdminValidateImageDto,
 } from './dto/admin.dto';
+import { validateRemoteImageUrl } from './image-validation.util';
 
 @ApiTags('admin')
 @ApiBearerAuth()
@@ -20,6 +22,12 @@ import {
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
+
+  @Post('images/validate')
+  @Roles('super_admin', 'store_manager', 'inventory_manager')
+  validateImageUrl(@Body() dto: AdminValidateImageDto) {
+    return validateRemoteImageUrl(dto.url);
+  }
 
   @Post('products')
   @Roles('super_admin', 'store_manager', 'inventory_manager')
