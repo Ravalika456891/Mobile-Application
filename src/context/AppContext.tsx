@@ -40,6 +40,7 @@ import {
   subscribeToCustomerSupportTickets,
 } from '../services/supportReviewService';
 import { PRODUCTS, CATEGORIES } from '../data/products';
+import { isDeactivatedProductId } from '../data/deactivatedProductIds';
 import testCouponsData from '../data/testCoupons.json';
 import {
   calculateBillBreakdown,
@@ -443,7 +444,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authInitializing, setAuthInitializing] = useState<boolean>(true);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
 
-  const [products, setProducts] = useState<Product[]>(PRODUCTS);
+  const [products, setProducts] = useState<Product[]>(() =>
+    PRODUCTS.filter((p) => !isDeactivatedProductId(p.id))
+  );
   const [categories, setCategories] = useState<Category[]>(CATEGORIES);
   const [firebaseStatus, setFirebaseStatus] = useState<'Connected' | 'Loading' | 'Offline' | 'Error'>('Loading');
   const [serverDataSource, setServerDataSource] = useState<string>('Connecting to Cloud Firestore...');
@@ -520,7 +523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         for (const rp of prodRes.data as any[]) {
           if (!rp?.id) continue;
           const id = String(rp.id);
-          if (rp.isActive === false || id === '101' || seenIds.has(id)) continue;
+          if (rp.isActive === false || isDeactivatedProductId(id) || seenIds.has(id)) continue;
           seenIds.add(id);
 
           const existing = localById.get(id);
