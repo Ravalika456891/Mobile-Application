@@ -16,6 +16,9 @@ export const DEACTIVATED_PRODUCT_MAP: Readonly<Record<string, string>> = {
   'kd-1': 'kh-1', // Prestige Granite Frying Pan 24cm -> kh-1
   'sn-inst-maggi-noodles': 'inst-1', // Maggi 2-Min Masala Pack of 4 -> inst-1
   'fruit-108': 'fruit-121', // Papaya (1 pc) -> Fresh Papaya (approx 1 kg)
+  'pc-sf-03': 'pc-3', // Nivea Soft Light Cream 200ml -> pc-3
+  'pc-sf-01': 'pc-6', // Himalaya Purifying Neem Face Wash 150ml -> pc-6
+  'sn-cake-britannia-rusk': 'bk-6', // Britannia Toastea Rusk -> bk-6
 };
 
 export const DEACTIVATED_PRODUCT_IDS: ReadonlySet<string> = new Set(
