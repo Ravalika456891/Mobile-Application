@@ -350,6 +350,7 @@ export class AdminService {
   async updateOrderStatus(adminUserId: string, actorRole: string, orderId: string, dto: AdminUpdateOrderStatusDto) {
     const order = await this.prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { orderNumber: orderId }] },
+      include: { items: true },
     });
     if (!order) throw new NotFoundException('Order not found.');
 
@@ -362,29 +363,58 @@ export class AdminService {
       throw new BadRequestException(transition.error);
     }
 
-    const updated = await this.prisma.order.update({
-      where: { id: order.id },
-      data: { status: dto.status },
-    });
+    const isCancelling = dto.status === 'Cancelled' && order.status !== 'Cancelled';
+    let restoredItemsCount = 0;
 
-    await this.prisma.orderStatusHistory.create({
-      data: {
-        orderId: order.id,
-        fromStatus: order.status,
-        toStatus: dto.status,
-        actorUserId: adminUserId,
-        actorRole,
-        note: `Updated by ${actorRole}`,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Atomic CAS guard prevents concurrent duplicate transitions / double stock restoration
+      const claim = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data: { status: dto.status },
+      });
+      if (claim.count === 0) {
+        throw new ConflictException(
+          `Order #${order.orderNumber} status changed concurrently. Refresh and retry.`
+        );
+      }
+
+      if (isCancelling) {
+        for (const item of order.items || []) {
+          await tx.inventory.updateMany({
+            where: { warehouseId: order.warehouseId, variantId: item.variantId },
+            data: { stockAvailable: { increment: item.quantity } },
+          });
+          restoredItemsCount += item.quantity;
+        }
+      }
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: dto.status,
+          actorUserId: adminUserId,
+          actorRole,
+          note: isCancelling
+            ? `Cancelled by ${actorRole} (restored ${restoredItemsCount} unit(s) to inventory)`
+            : `Updated by ${actorRole}`,
+        },
+      });
+
+      return tx.order.findUniqueOrThrow({ where: { id: order.id } });
     });
 
     await this.auditService.log({
       actorUserId: adminUserId,
       actorRole,
-      action: 'ORDER_STATUS_UPDATED',
+      action: isCancelling ? 'ORDER_CANCELLED_BY_ADMIN' : 'ORDER_STATUS_UPDATED',
       entityType: 'Order',
       entityId: order.orderNumber,
-      diff: { from: order.status, to: dto.status },
+      diff: {
+        from: order.status,
+        to: dto.status,
+        ...(isCancelling ? { restoredUnits: restoredItemsCount } : {}),
+      },
     });
 
     const templateForStatus =
