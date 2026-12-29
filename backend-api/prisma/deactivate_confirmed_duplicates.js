@@ -4,7 +4,13 @@
  * SAFETY:
  * - Soft-deactivates only (`isActive: false`); NEVER hard-deletes rows or merges warehouse inventory.
  * - Preserves historical OrderItem, CartItem, Inventory, ShipmentItem, and ReturnItem foreign keys.
- * - Hard-blocks NODE_ENV=production and requires CONFIRM_STAGING_DUPLICATE_DEACTIVATION=YES for mutations.
+ * - Distinguishes Node.js runtime mode (NODE_ENV) from deployment environment (APP_ENV).
+ * - For --apply and --restore:
+ *     1. Requires APP_ENV=staging (blocks missing, production, and unknown values).
+ *     2. Rejects conflicting deployment env vars (DEPLOYMENT_ENV / ENVIRONMENT) if set != staging.
+ *     3. Verifies DATABASE_URL targets the exact approved staging host & database name
+ *        (quickmart.postgres.database.azure.com / quickmart_db) without ever printing secrets.
+ *     4. Requires CONFIRM_STAGING_DUPLICATE_DEACTIVATION=YES.
  * - Saves previous per-product `isActive` states before --apply so --restore restores exact prior state.
  *
  * Usage:
@@ -14,6 +20,9 @@
  */
 const fs = require('fs');
 const path = require('path');
+
+const APPROVED_STAGING_DB_HOST = 'quickmart.postgres.database.azure.com';
+const APPROVED_STAGING_DB_NAME = 'quickmart_db';
 
 // Only truly equivalent duplicate SKUs are included here.
 // Held for manual business review (different weight/brand/price/MRP):
@@ -29,13 +38,55 @@ const DUPLICATE_TO_CANONICAL = [
 
 const SNAPSHOT_FILE = path.join(__dirname, 'phase_a_prev_state.json');
 
-function assertStagingMutationAllowed(mode) {
-  if (mode === 'dry-run') return;
-  const nodeEnv = String(process.env.NODE_ENV || '').toLowerCase();
-  if (nodeEnv === 'production') {
-    throw new Error('BLOCKED: Refusing to run Phase A mutation when NODE_ENV=production.');
+function parseDatabaseTarget(databaseUrl) {
+  if (!databaseUrl || typeof databaseUrl !== 'string') {
+    throw new Error('BLOCKED: DATABASE_URL is missing; cannot verify approved staging database target.');
   }
-  if (process.env.CONFIRM_STAGING_DUPLICATE_DEACTIVATION !== 'YES') {
+  let parsed;
+  try {
+    parsed = new URL(databaseUrl.trim());
+  } catch {
+    throw new Error('BLOCKED: DATABASE_URL could not be parsed; cannot verify approved staging database target.');
+  }
+  const protocol = String(parsed.protocol || '').toLowerCase();
+  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+    throw new Error(`BLOCKED: Unsupported database protocol "${protocol}". Expected postgres/postgresql.`);
+  }
+  const hostname = String(parsed.hostname || '').trim().toLowerCase();
+  const dbName = String(parsed.pathname || '').replace(/^\/+/, '').trim();
+  return { hostname, dbName };
+}
+
+function assertStagingMutationAllowed(mode, env = process.env) {
+  if (mode === 'dry-run') return;
+
+  const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+  if (!appEnv) {
+    throw new Error('BLOCKED: APP_ENV is missing. Refusing to run Phase A mutation without APP_ENV=staging.');
+  }
+  if (appEnv !== 'staging') {
+    throw new Error(
+      `BLOCKED: Refusing to run Phase A mutation for APP_ENV="${appEnv}". Only APP_ENV=staging is allowed.`
+    );
+  }
+
+  for (const conflictKey of ['DEPLOYMENT_ENV', 'ENVIRONMENT', 'STAGE']) {
+    const val = String(env[conflictKey] || '').trim().toLowerCase();
+    if (val && val !== 'staging') {
+      throw new Error(
+        `BLOCKED: Conflicting deployment environment detected (${conflictKey}="${val}" while APP_ENV="staging").`
+      );
+    }
+  }
+
+  const { hostname, dbName } = parseDatabaseTarget(env.DATABASE_URL);
+  if (hostname !== APPROVED_STAGING_DB_HOST || dbName !== APPROVED_STAGING_DB_NAME) {
+    throw new Error(
+      `BLOCKED: Database target mismatch (host="${hostname || 'unknown'}", db="${dbName || 'unknown'}"). Expected host="${APPROVED_STAGING_DB_HOST}", db="${APPROVED_STAGING_DB_NAME}".`
+    );
+  }
+
+  if (env.CONFIRM_STAGING_DUPLICATE_DEACTIVATION !== 'YES') {
     throw new Error(
       'BLOCKED: Set CONFIRM_STAGING_DUPLICATE_DEACTIVATION=YES to confirm staging-only mutation.'
     );
@@ -50,12 +101,20 @@ async function main() {
     ? 'restore'
     : 'dry-run';
 
-  assertStagingMutationAllowed(mode);
+  assertStagingMutationAllowed(mode, process.env);
 
   const duplicateIds = DUPLICATE_TO_CANONICAL.map((x) => x.duplicateId);
   const canonicalIds = DUPLICATE_TO_CANONICAL.map((x) => x.canonicalId);
 
-  console.log(`[Phase A] Mode: ${mode.toUpperCase()} | Equivalent Duplicate IDs: ${duplicateIds.length}`);
+  console.log(
+    `[Phase A] Mode: ${mode.toUpperCase()} | APP_ENV=${process.env.APP_ENV || 'unset'} | NODE_ENV=${process.env.NODE_ENV || 'unset'} | Equivalent Duplicate IDs: ${duplicateIds.length}`
+  );
+  if (mode !== 'dry-run') {
+    console.log(
+      `[Phase A] Verified approved staging DB target: host=${APPROVED_STAGING_DB_HOST} db=${APPROVED_STAGING_DB_NAME}`
+    );
+  }
+
   const { PrismaClient } = require('@prisma/client');
   const prisma = new PrismaClient();
   try {
@@ -125,7 +184,13 @@ async function main() {
   }
 }
 
-module.exports = { DUPLICATE_TO_CANONICAL, assertStagingMutationAllowed };
+module.exports = {
+  APPROVED_STAGING_DB_HOST,
+  APPROVED_STAGING_DB_NAME,
+  DUPLICATE_TO_CANONICAL,
+  parseDatabaseTarget,
+  assertStagingMutationAllowed,
+};
 
 if (require.main === module) {
   main().catch((err) => {
