@@ -61,6 +61,15 @@ export class AdminService {
       }
     }
 
+    if (!Number.isInteger(dto.pricePaise) || dto.pricePaise < 100) {
+      throw new BadRequestException('Selling price must be at least ₹1.00.');
+    }
+    if (!Number.isInteger(dto.mrpPaise) || dto.mrpPaise < dto.pricePaise) {
+      throw new BadRequestException(
+        `MRP (₹${(dto.mrpPaise / 100).toFixed(2)}) cannot be less than selling price (₹${(dto.pricePaise / 100).toFixed(2)}).`
+      );
+    }
+
     const safeImage = assertSafeProductImageUrl(dto.image);
 
     const product = await this.prisma.product.upsert({
@@ -168,6 +177,15 @@ export class AdminService {
   }
 
   async upsertCategory(adminUserId: string, actorRole: string, dto: AdminUpsertCategoryDto) {
+    if (!Number.isInteger(dto.pricePaise) || dto.pricePaise < 100) {
+      throw new BadRequestException('Selling price must be at least ₹1.00.');
+    }
+    if (!Number.isInteger(dto.mrpPaise) || dto.mrpPaise < dto.pricePaise) {
+      throw new BadRequestException(
+        `MRP (₹${(dto.mrpPaise / 100).toFixed(2)}) cannot be less than selling price (₹${(dto.pricePaise / 100).toFixed(2)}).`
+      );
+    }
+
     const safeImage = assertSafeProductImageUrl(dto.image);
     const category = await this.prisma.category.upsert({
       where: { id: dto.id },
@@ -272,6 +290,11 @@ export class AdminService {
         `Negative inventory prevented (current: ${inv.stockAvailable}, delta: ${dto.deltaQuantity}).`
       );
     }
+    if (nextAvailable < inv.stockReserved) {
+      throw new BadRequestException(
+        `Cannot reduce stock below reserved quantity (reserved: ${inv.stockReserved}, requested available: ${nextAvailable}).`
+      );
+    }
 
     const updated = await this.prisma.inventory.update({
       where: { id: inv.id },
@@ -309,6 +332,11 @@ export class AdminService {
     const nextAvailable = existing.stockAvailable + dto.deltaQuantity;
     if (nextAvailable < 0) {
       throw new BadRequestException('Stock adjustment cannot result in negative available inventory.');
+    }
+    if (nextAvailable < existing.stockReserved) {
+      throw new BadRequestException(
+        `Cannot reduce stock below reserved quantity (reserved: ${existing.stockReserved}, requested available: ${nextAvailable}).`
+      );
     }
 
     const updated = await this.prisma.inventory.update({
@@ -397,6 +425,19 @@ export class AdminService {
 
   async upsertCoupon(adminUserId: string, actorRole: string, dto: AdminUpsertCouponDto) {
     const code = dto.code.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
+      throw new BadRequestException(
+        'Coupon code must be 3-40 characters using only letters, numbers, hyphens, or underscores.'
+      );
+    }
+    if (dto.discountType === 'percentage' && dto.discountValue > 100) {
+      throw new BadRequestException('Percentage coupon discount cannot exceed 100%.');
+    }
+    const expiresAtRaw = dto.expiresAt || '2027-12-31T23:59:59.000Z';
+    const expiresAtDate = new Date(expiresAtRaw);
+    if (Number.isNaN(expiresAtDate.getTime())) {
+      throw new BadRequestException('Invalid coupon expiry date.');
+    }
     const coupon = await this.prisma.coupon.upsert({
       where: { code },
       update: {
@@ -405,7 +446,7 @@ export class AdminService {
         ...(dto.minOrderPaise !== undefined ? { minOrderPaise: dto.minOrderPaise } : {}),
         ...(dto.maxDiscPaise !== undefined ? { maxDiscPaise: dto.maxDiscPaise } : {}),
         ...(dto.usageLimit !== undefined ? { usageLimit: dto.usageLimit } : {}),
-        ...(dto.expiresAt ? { expiresAt: new Date(dto.expiresAt) } : {}),
+        ...(dto.expiresAt ? { expiresAt: expiresAtDate } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
       },
@@ -416,7 +457,7 @@ export class AdminService {
         minOrderPaise: dto.minOrderPaise ?? 0,
         maxDiscPaise: dto.maxDiscPaise ?? 0,
         usageLimit: dto.usageLimit ?? 100,
-        expiresAt: new Date(dto.expiresAt || '2027-12-31T23:59:59.000Z'),
+        expiresAt: expiresAtDate,
         isActive: dto.isActive !== undefined ? dto.isActive : true,
         description: dto.description || null,
       },
