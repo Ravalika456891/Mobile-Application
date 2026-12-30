@@ -1,21 +1,30 @@
 /**
- * Guarded helper to safely reset an existing staging ADMIN user's password.
+ * Guarded, atomic helper to safely reset an existing staging ADMIN user's password.
  *
- * SECURITY:
- * - Reads the new password interactively from stdin with echo disabled
- *   (never passed via CLI args, env vars, or shell history).
- * - Requires APP_ENV=staging, exact DB host/name, and CONFIRM_ADMIN_RESET=YES.
- * - Verifies the target account already holds an admin role (never promotes customers).
- * - Never prints passwords, hashes, or DATABASE_URL.
+ * SECURITY REQUIREMENTS:
+ * - Default mode is --dry-run (zero database writes). Pass --apply to mutate.
+ * - Restricts execution to APP_ENV=staging AND exact staging DB host/name
+ *   (quickmart.postgres.database.azure.com / quickmart_db).
+ * - Requires CONFIRM_ADMIN_RESET=YES AND interactive confirmation typing "RESET".
+ * - Resets ONLY an explicitly identified existing admin account
+ *   (never creates or promotes accounts).
+ * - Reads the new password via hidden interactive stdin input (no CLI args,
+ *   no env vars, no shell history).
+ * - Uses existing backend password hashing mechanism: bcryptjs cost 12.
+ * - Atomically updates passwordHash, revokes ALL active RefreshToken rows,
+ *   and writes an AuditLog record (with zero secrets stored).
+ * - Never hardcodes, prints, or logs passwords, hashes, or DATABASE_URL.
  *
  * Usage (Azure Portal -> App Service -> SSH):
  *   cd /home/site/wwwroot
- *   CONFIRM_ADMIN_RESET=YES node prisma/reset_admin_password.js <admin-email>
+ *   node prisma/reset_admin_password.js <admin-email>                    # dry-run
+ *   CONFIRM_ADMIN_RESET=YES node prisma/reset_admin_password.js <admin-email> --apply
  */
 const readline = require('readline');
 
 const APPROVED_STAGING_DB_HOST = 'quickmart.postgres.database.azure.com';
 const APPROVED_STAGING_DB_NAME = 'quickmart_db';
+const BCRYPT_SALT_ROUNDS = 12; // Matches backend-api/src/auth/auth.service.ts
 const ADMIN_ROLES = [
   'super_admin',
   'store_manager',
@@ -26,12 +35,18 @@ const ADMIN_ROLES = [
   'pharmacist',
 ];
 
-function assertResetAllowed(env = process.env) {
+function assertResetAllowed(mode, env = process.env) {
+  if (mode === 'dry-run') return;
   const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
   if (appEnv !== 'staging') {
     throw new Error(`BLOCKED: Only APP_ENV=staging is allowed (got "${appEnv || 'missing'}").`);
   }
-  const parsed = new URL(String(env.DATABASE_URL || '').trim());
+  let parsed;
+  try {
+    parsed = new URL(String(env.DATABASE_URL || '').trim());
+  } catch {
+    throw new Error('BLOCKED: DATABASE_URL is missing or invalid.');
+  }
   const host = String(parsed.hostname || '').trim().toLowerCase();
   const db = String(parsed.pathname || '').replace(/^\/+/, '').trim();
   if (host !== APPROVED_STAGING_DB_HOST || db !== APPROVED_STAGING_DB_NAME) {
@@ -40,6 +55,19 @@ function assertResetAllowed(env = process.env) {
   if (env.CONFIRM_ADMIN_RESET !== 'YES') {
     throw new Error('BLOCKED: Set CONFIRM_ADMIN_RESET=YES to confirm staging admin password reset.');
   }
+}
+
+function promptVisible(label) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+    rl.question(label, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+  });
 }
 
 function promptHidden(label) {
@@ -71,11 +99,17 @@ function promptHidden(label) {
 }
 
 async function main() {
-  assertResetAllowed(process.env);
+  const args = process.argv.slice(2);
+  const mode = args.includes('--apply') ? 'apply' : 'dry-run';
+  const emailArg = args.find((a) => !a.startsWith('--')) || '';
+  const email = String(emailArg).trim().toLowerCase();
 
-  const email = String(process.argv[2] || '').trim().toLowerCase();
+  assertResetAllowed(mode, process.env);
+
   if (!email || !email.includes('@')) {
-    throw new Error('Usage: CONFIRM_ADMIN_RESET=YES node prisma/reset_admin_password.js <admin-email>');
+    throw new Error(
+      'Usage: node prisma/reset_admin_password.js <admin-email> [--apply]'
+    );
   }
 
   const bcrypt = require('bcryptjs');
@@ -89,15 +123,39 @@ async function main() {
         email: true,
         isActive: true,
         userRoles: { select: { role: { select: { code: true } } } },
+        _count: {
+          select: {
+            refreshTokens: { where: { revokedAt: null } },
+          },
+        },
       },
     });
     if (!user) {
-      throw new Error(`Admin user not found for email "${email}".`);
+      throw new Error(`Admin user not found for email "${email}". (Accounts are never auto-created.)`);
     }
     const roles = user.userRoles.map((ur) => ur.role.code);
-    const hasAdminRole = roles.some((r) => ADMIN_ROLES.includes(r));
-    if (!hasAdminRole) {
-      throw new Error(`BLOCKED: "${email}" does not hold an admin role (roles: ${roles.join(', ') || 'none'}).`);
+    const adminRoles = roles.filter((r) => ADMIN_ROLES.includes(r));
+    if (adminRoles.length === 0) {
+      throw new Error(
+        `BLOCKED: "${email}" does not hold an admin role (roles: ${roles.join(', ') || 'none'}). Accounts are never auto-promoted.`
+      );
+    }
+
+    console.log(`[Admin Reset] Mode: ${mode.toUpperCase()}`);
+    console.log(`[Admin Reset] Target: ${user.email} | Active: ${user.isActive} | Roles: ${roles.join(', ')}`);
+    console.log(`[Admin Reset] Active refresh sessions to revoke: ${user._count.refreshTokens}`);
+
+    if (mode === 'dry-run') {
+      console.log('[Admin Reset] Dry run complete — ZERO database records modified.');
+      return;
+    }
+
+    const confirmation = await promptVisible(
+      `Type RESET to confirm password reset & session revocation for ${user.email}: `
+    );
+    if (confirmation.trim() !== 'RESET') {
+      console.log('[Admin Reset] Aborted by operator — ZERO database records modified.');
+      return;
     }
 
     const pw1 = await promptHidden('Enter new admin password (min 12 chars): ');
@@ -109,21 +167,48 @@ async function main() {
       throw new Error('Passwords do not match.');
     }
 
-    const passwordHash = await bcrypt.hash(pw1, 12);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash },
+    const passwordHash = await bcrypt.hash(pw1, BCRYPT_SALT_ROUNDS);
+    const now = new Date();
+    const primaryRole = adminRoles[0];
+
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
+      });
+      const revoked = await tx.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: user.id,
+          actorRole: primaryRole,
+          action: 'ADMIN_PASSWORD_RESET_CLI',
+          entityType: 'User',
+          entityId: user.id,
+          diffJson: {
+            email: user.email,
+            roles,
+            revokedSessions: revoked.count,
+            source: 'ssh-reset-helper',
+            environment: 'staging',
+            passwordReset: true,
+          },
+        },
+      });
+      return { revokedCount: revoked.count };
     });
 
     console.log(
-      `[Admin Reset] Password updated for ${user.email} (roles: ${roles.join(', ')}) at ${new Date().toISOString()}.`
+      `[Admin Reset] SUCCESS: ${user.email} password updated, ${result.revokedCount} refresh session(s) revoked, and AuditLog entry recorded at ${now.toISOString()}.`
     );
   } finally {
     await prisma.$disconnect();
   }
 }
 
-module.exports = { assertResetAllowed, ADMIN_ROLES };
+module.exports = { assertResetAllowed, ADMIN_ROLES, BCRYPT_SALT_ROUNDS };
 
 if (require.main === module) {
   main().catch((err) => {
