@@ -113,8 +113,8 @@ async function main() {
   const mode = args.has('--send') ? 'send' : 'dry-run';
   assertEmailTestAllowed(mode, ALLOWED_TEST_MAILBOX, process.env);
 
-  const { renderQuickMartEmail } = require('../dist/src/notifications/email-templates.util');
-  const { classifySmtpError } = require('../dist/src/notifications/notifications.service');
+  const { renderQuickMartEmail } = require('../dist/notifications/email-templates.util');
+  const { classifySmtpError } = require('../dist/notifications/notifications.service');
 
   const seenDedupe = new Set();
   const dedupeBlocked = [];
