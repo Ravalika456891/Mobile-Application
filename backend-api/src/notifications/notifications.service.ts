@@ -233,7 +233,7 @@ export class NotificationsService {
         });
       }
 
-      let emailStatus = 'skipped_no_template';
+      let emailStatus = policy.send ? 'skipped_no_template' : policy.status;
       let smtpMessageId: string | null = null;
       let smtpAttempts = 0;
       if (policy.send && input.emailTemplate) {
@@ -260,7 +260,7 @@ export class NotificationsService {
           emailStatus = 'skipped_smtp_unconfigured';
         } else if (!smtp.transportInstalled) {
           emailStatus = 'awaiting_nodemailer_approval';
-        } else if (!smtp.autoSendEnabled && input.category !== 'admin') {
+        } else if (!smtp.autoSendEnabled) {
           emailStatus = 'held_until_test_verified';
         } else if (!resolvedEmail) {
           emailStatus = 'skipped_no_recipient';
