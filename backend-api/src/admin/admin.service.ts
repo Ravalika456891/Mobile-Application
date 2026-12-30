@@ -347,6 +347,58 @@ export class AdminService {
     return updated;
   }
 
+  async updateCustomerStatus(
+    adminUserId: string,
+    actorRole: string,
+    customerId: string,
+    isActive: boolean
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: {
+        id: true,
+        email: true,
+        isActive: true,
+        userRoles: { select: { role: { select: { code: true } } } },
+      },
+    });
+    if (!user) throw new NotFoundException('Customer account not found.');
+
+    const roles = user.userRoles.map((ur) => ur.role.code);
+    if (roles.some((r) => r !== 'customer' && r !== 'user')) {
+      throw new BadRequestException(
+        'Staff and administrative accounts cannot be modified from Customer Management. Use Staff Management instead.'
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id: user.id },
+        data: { isActive: Boolean(isActive) },
+        select: { id: true, email: true, isActive: true },
+      });
+      if (!isActive) {
+        await tx.refreshToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+      return next;
+    });
+
+    await this.auditService.log({
+      actorUserId: adminUserId,
+      actorRole,
+      action: isActive ? 'CUSTOMER_REACTIVATED' : 'CUSTOMER_SUSPENDED',
+      entityType: 'User',
+      entityId: user.id,
+      diff: { email: user.email, previousActive: user.isActive, isActive: Boolean(isActive) },
+    });
+
+    return updated;
+  }
+
   async updateOrderStatus(adminUserId: string, actorRole: string, orderId: string, dto: AdminUpdateOrderStatusDto) {
     const order = await this.prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { orderNumber: orderId }] },

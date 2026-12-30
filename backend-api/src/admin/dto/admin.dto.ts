@@ -176,3 +176,8 @@ export class AdminValidateImageDto {
   @MaxLength(2048)
   url: string;
 }
+
+export class AdminUpdateCustomerStatusDto {
+  @IsBoolean()
+  isActive: boolean;
+}

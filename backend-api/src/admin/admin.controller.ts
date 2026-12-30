@@ -8,6 +8,7 @@ import { AdminService } from './admin.service';
 import {
   AdminAdjustInventoryByProductDto,
   AdminAdjustInventoryDto,
+  AdminUpdateCustomerStatusDto,
   AdminUpdateOrderStatusDto,
   AdminUpsertCategoryDto,
   AdminUpsertCouponDto,
@@ -66,6 +67,16 @@ export class AdminController {
     @Body() dto: AdminAdjustInventoryByProductDto
   ) {
     return this.adminService.adjustInventoryByProduct(u.id, u.roles[0] || 'inventory_manager', dto);
+  }
+
+  @Patch('customers/:id/status')
+  @Roles('super_admin', 'store_manager')
+  updateCustomerStatus(
+    @CurrentUser() u: AuthenticatedUser,
+    @Param('id') customerId: string,
+    @Body() dto: AdminUpdateCustomerStatusDto
+  ) {
+    return this.adminService.updateCustomerStatus(u.id, u.roles[0] || 'store_manager', customerId, dto.isActive);
   }
 
   @Patch('orders/:id/status')
