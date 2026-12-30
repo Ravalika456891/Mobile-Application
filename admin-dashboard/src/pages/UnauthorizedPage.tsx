@@ -17,7 +17,7 @@ export const UnauthorizedPage: React.FC<{ email: string }> = ({ email }) => {
         <p className="text-xs text-slate-500 mt-3 bg-slate-50 p-3 rounded-xl">
           Ask your Super Admin to assign an administrative role in <strong>Staff Management</strong>,
           or provision an initial Super Admin via{' '}
-          <code>backend-api/scripts/bootstrap_super_admin.js</code>.
+          <code>prisma/provision_staging_admin.js</code>.
         </p>
         <button
           onClick={logout}
