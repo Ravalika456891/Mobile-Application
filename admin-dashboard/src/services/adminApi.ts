@@ -127,9 +127,15 @@ export async function apiRequest<T>(
       ...init,
       headers,
     });
-  } catch {
+  } catch (err: unknown) {
+    const detail = (err as { message?: string })?.message || 'Network/CORS error';
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const originHint =
+      currentOrigin && currentOrigin.includes('vercel.app') && currentOrigin !== 'https://quickmart-admin-staging.vercel.app'
+        ? ` Open https://quickmart-admin-staging.vercel.app instead of ${currentOrigin}.`
+        : '';
     throw new Error(
-      `Cannot connect to QuickMart Backend API at ${API_BASE_URL}. Start backend-api (npm run start:dev) and verify PostgreSQL is running.`
+      `Unable to reach QuickMart Backend API (${detail}).${originHint}`
     );
   }
 
