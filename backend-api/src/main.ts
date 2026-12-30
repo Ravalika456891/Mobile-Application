@@ -23,7 +23,11 @@ async function bootstrap() {
   );
   app.use(express.urlencoded({ limit: '1mb', extended: true }));
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
   app.setGlobalPrefix('api/v1');
 
   const origins = resolveCorsOrigins(process.env);
