@@ -123,7 +123,7 @@ export const LoginPage: React.FC = () => {
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
             Public staff registration is disabled. Provision your initial Super Admin securely with{' '}
-            <code>backend-api/scripts/bootstrap_super_admin.js</code>, then create staff accounts inside
+            <code>backend-api/prisma/provision_staging_admin.js</code>, then create staff accounts inside
             Staff Management.
           </span>
         </div>

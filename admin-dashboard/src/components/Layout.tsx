@@ -20,7 +20,9 @@ import {
   LogOut,
   Menu,
   X,
+  User,
 } from 'lucide-react';
+import { AdminProfileModal } from './AdminProfileModal';
 import {
   ADMIN_ROLE_LABELS,
   AdminModuleKey,
@@ -89,6 +91,9 @@ export const Layout: React.FC<LayoutProps> = ({
   children,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [localToast, setLocalToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const activeToast = toast || localToast;
 
   const visibleNav = NAV_ITEMS.filter((item) =>
     canAccessModule(adminUser.role, item.key, adminUser.allowedModules)
@@ -188,13 +193,20 @@ export const Layout: React.FC<LayoutProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="hidden sm:block text-right">
               <div className="text-xs font-bold text-slate-900">{adminUser.email}</div>
               <div className="text-[11px] font-semibold text-emerald-600">
                 {ADMIN_ROLE_LABELS[adminUser.role]}
               </div>
             </div>
+            <button
+              onClick={() => setProfileOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50"
+            >
+              <User className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Profile</span>
+            </button>
             <button
               onClick={onLogout}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100"
@@ -205,20 +217,33 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </header>
 
-        {toast && (
+        {activeToast && (
           <div className="fixed bottom-5 right-5 z-50">
             <div
               className={`px-4 py-3 rounded-xl shadow-lg text-sm font-bold text-white ${
-                toast.type === 'success' ? 'bg-emerald-600' : 'bg-red-600'
+                activeToast.type === 'success' ? 'bg-emerald-600' : 'bg-red-600'
               }`}
             >
-              {toast.text}
+              {activeToast.text}
             </div>
           </div>
         )}
 
         <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">{children}</main>
       </div>
+
+      <AdminProfileModal
+        open={profileOpen}
+        adminUser={adminUser}
+        onClose={() => setProfileOpen(false)}
+        onPasswordChanged={async () => {
+          await onLogout();
+        }}
+        notify={(type, text) => {
+          setLocalToast({ type, text });
+          setTimeout(() => setLocalToast(null), 4000);
+        }}
+      />
     </div>
   );
 };

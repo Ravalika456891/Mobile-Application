@@ -298,6 +298,23 @@ export async function validateImageUrlApi(url: string): Promise<ImageValidationR
   });
 }
 
+export async function updateCustomerStatusApi(customerId: string, isActive: boolean) {
+  return apiRequest<{ id: string; email: string; isActive: boolean }>(
+    `/admin/customers/${encodeURIComponent(customerId)}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    }
+  );
+}
+
+export async function changeMyPasswordApi(currentPassword: string, newPassword: string) {
+  return apiRequest<{ changed: boolean; message: string }>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
 export async function upsertCategoryApi(payload: {
   id: string;
   name: string;

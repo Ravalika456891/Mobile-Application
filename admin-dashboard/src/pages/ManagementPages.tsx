@@ -3,6 +3,7 @@ import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseWebConfigured } from '../services/firebase';
 import {
   createNotificationCampaignApi,
+  updateCustomerStatusApi,
   upsertCouponApi,
   upsertDeliveryPartnerApi,
 } from '../services/adminApi';
@@ -45,17 +46,18 @@ export const CustomersPage: React.FC<{
 
   const toggleStatus = async (c: CustomerDoc) => {
     const next = c.accountStatus === 'Suspended' ? 'Active' : 'Suspended';
-    if (!isFirebaseWebConfigured) {
-      notify(
-        'error',
-        'Customer status updates from the Admin Portal require a dedicated PostgreSQL admin endpoint (use Staff Management for administrative accounts).'
-      );
-      return;
+    try {
+      if (!isFirebaseWebConfigured) {
+        await updateCustomerStatusApi(c.uid, next === 'Active');
+      } else {
+        await updateDoc(doc(db, 'users', c.uid), { accountStatus: next, updatedAt: serverTimestamp() });
+        await logAdminAction(adminUser, 'customers', `CUSTOMER_${next.toUpperCase()}`, c.uid, { next });
+      }
+      await onRefresh();
+      notify('success', `Customer account ${next}.`);
+    } catch (err: unknown) {
+      notify('error', (err as { message?: string })?.message || 'Failed to update customer status.');
     }
-    await updateDoc(doc(db, 'users', c.uid), { accountStatus: next, updatedAt: serverTimestamp() });
-    await logAdminAction(adminUser, 'customers', `CUSTOMER_${next.toUpperCase()}`, c.uid, { next });
-    await onRefresh();
-    notify('success', `Customer account ${next}.`);
   };
 
   return (
