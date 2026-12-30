@@ -10,6 +10,7 @@ import { AuditService } from '../common/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { assertValidOrderTransition } from '../commerce/order-lifecycle.util';
 import { ADMIN_ROLE_CODES, resolveEffectiveAdminAccess } from './rbac.util';
+import { assertSafeProductImageUrl } from './image-validation.util';
 import {
   AdminAdjustInventoryByProductDto,
   AdminAdjustInventoryDto,
@@ -60,6 +61,17 @@ export class AdminService {
       }
     }
 
+    if (!Number.isInteger(dto.pricePaise) || dto.pricePaise < 100) {
+      throw new BadRequestException('Selling price must be at least ₹1.00.');
+    }
+    if (!Number.isInteger(dto.mrpPaise) || dto.mrpPaise < dto.pricePaise) {
+      throw new BadRequestException(
+        `MRP (₹${(dto.mrpPaise / 100).toFixed(2)}) cannot be less than selling price (₹${(dto.pricePaise / 100).toFixed(2)}).`
+      );
+    }
+
+    const safeImage = assertSafeProductImageUrl(dto.image);
+
     const product = await this.prisma.product.upsert({
       where: { id: dto.id },
       update: {
@@ -67,7 +79,7 @@ export class AdminService {
         name: dto.name,
         brand: dto.brand || null,
         ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.image !== undefined ? { image: dto.image } : {}),
+        ...(safeImage !== undefined ? { image: safeImage || null } : {}),
         requiresPrescription: Boolean(dto.requiresPrescription),
         ...(dto.isActive !== undefined ? { isActive: Boolean(dto.isActive) } : {}),
       },
@@ -77,7 +89,7 @@ export class AdminService {
         name: dto.name,
         brand: dto.brand || null,
         description: dto.description || null,
-        image: dto.image || null,
+        image: safeImage || null,
         requiresPrescription: Boolean(dto.requiresPrescription),
         isActive: dto.isActive !== undefined ? Boolean(dto.isActive) : true,
       },
@@ -165,11 +177,12 @@ export class AdminService {
   }
 
   async upsertCategory(adminUserId: string, actorRole: string, dto: AdminUpsertCategoryDto) {
+    const safeImage = assertSafeProductImageUrl(dto.image);
     const category = await this.prisma.category.upsert({
       where: { id: dto.id },
       update: {
         name: dto.name,
-        image: dto.image || null,
+        ...(safeImage !== undefined ? { image: safeImage || null } : {}),
         description: dto.description || null,
         ...(dto.displayOrder !== undefined ? { displayOrder: dto.displayOrder } : {}),
         ...(dto.isActive !== undefined ? { isActive: Boolean(dto.isActive) } : {}),
@@ -177,7 +190,7 @@ export class AdminService {
       create: {
         id: dto.id,
         name: dto.name,
-        image: dto.image || null,
+        image: safeImage || null,
         description: dto.description || null,
         displayOrder: dto.displayOrder ?? 0,
         isActive: dto.isActive !== undefined ? Boolean(dto.isActive) : true,
@@ -268,6 +281,11 @@ export class AdminService {
         `Negative inventory prevented (current: ${inv.stockAvailable}, delta: ${dto.deltaQuantity}).`
       );
     }
+    if (nextAvailable < inv.stockReserved) {
+      throw new BadRequestException(
+        `Cannot reduce stock below reserved quantity (reserved: ${inv.stockReserved}, requested available: ${nextAvailable}).`
+      );
+    }
 
     const updated = await this.prisma.inventory.update({
       where: { id: inv.id },
@@ -293,6 +311,33 @@ export class AdminService {
       },
     });
 
+    const effectiveThreshold =
+      dto.lowStockThreshold !== undefined ? Math.max(0, dto.lowStockThreshold) : inv.lowStockThreshold;
+    const alertsEnabled = String(process.env.LOW_STOCK_ALERTS_ENABLED || 'true').trim().toLowerCase() !== 'false';
+    const adminEmail = String(process.env.ADMIN_EMAIL || '').trim();
+    if (alertsEnabled && nextAvailable <= effectiveThreshold && adminEmail) {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      this.notifications
+        ?.dispatchEventNotification({
+          recipientEmail: adminEmail,
+          channelType: 'transactional',
+          category: 'admin',
+          eventType: 'low_stock_alert',
+          title: `Low Stock: ${product.name}`,
+          body: `${product.name} (${variant.sku}) is at ${nextAvailable} available (threshold ${effectiveThreshold}).`,
+          dedupeKey: `low_stock_${inv.id}_${dayKey}`,
+          emailTemplate: 'low_stock_alert',
+          templateData: {
+            productName: product.name,
+            sku: variant.sku,
+            availableQty: nextAvailable,
+            threshold: effectiveThreshold,
+          },
+          productId: product.id,
+        })
+        .catch(() => {});
+    }
+
     return updated;
   }
 
@@ -305,6 +350,11 @@ export class AdminService {
     const nextAvailable = existing.stockAvailable + dto.deltaQuantity;
     if (nextAvailable < 0) {
       throw new BadRequestException('Stock adjustment cannot result in negative available inventory.');
+    }
+    if (nextAvailable < existing.stockReserved) {
+      throw new BadRequestException(
+        `Cannot reduce stock below reserved quantity (reserved: ${existing.stockReserved}, requested available: ${nextAvailable}).`
+      );
     }
 
     const updated = await this.prisma.inventory.update({
@@ -324,9 +374,62 @@ export class AdminService {
     return updated;
   }
 
+  async updateCustomerStatus(
+    adminUserId: string,
+    actorRole: string,
+    customerId: string,
+    isActive: boolean
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: {
+        id: true,
+        email: true,
+        isActive: true,
+        userRoles: { select: { role: { select: { code: true } } } },
+      },
+    });
+    if (!user) throw new NotFoundException('Customer account not found.');
+
+    const roles = user.userRoles.map((ur) => ur.role.code);
+    if (roles.some((r) => r !== 'customer' && r !== 'user')) {
+      throw new BadRequestException(
+        'Staff and administrative accounts cannot be modified from Customer Management. Use Staff Management instead.'
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id: user.id },
+        data: { isActive: Boolean(isActive) },
+        select: { id: true, email: true, isActive: true },
+      });
+      if (!isActive) {
+        await tx.refreshToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+      return next;
+    });
+
+    await this.auditService.log({
+      actorUserId: adminUserId,
+      actorRole,
+      action: isActive ? 'CUSTOMER_REACTIVATED' : 'CUSTOMER_SUSPENDED',
+      entityType: 'User',
+      entityId: user.id,
+      diff: { email: user.email, previousActive: user.isActive, isActive: Boolean(isActive) },
+    });
+
+    return updated;
+  }
+
   async updateOrderStatus(adminUserId: string, actorRole: string, orderId: string, dto: AdminUpdateOrderStatusDto) {
     const order = await this.prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { orderNumber: orderId }] },
+      include: { items: true },
     });
     if (!order) throw new NotFoundException('Order not found.');
 
@@ -339,29 +442,58 @@ export class AdminService {
       throw new BadRequestException(transition.error);
     }
 
-    const updated = await this.prisma.order.update({
-      where: { id: order.id },
-      data: { status: dto.status },
-    });
+    const isCancelling = dto.status === 'Cancelled' && order.status !== 'Cancelled';
+    let restoredItemsCount = 0;
 
-    await this.prisma.orderStatusHistory.create({
-      data: {
-        orderId: order.id,
-        fromStatus: order.status,
-        toStatus: dto.status,
-        actorUserId: adminUserId,
-        actorRole,
-        note: `Updated by ${actorRole}`,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Atomic CAS guard prevents concurrent duplicate transitions / double stock restoration
+      const claim = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data: { status: dto.status },
+      });
+      if (claim.count === 0) {
+        throw new ConflictException(
+          `Order #${order.orderNumber} status changed concurrently. Refresh and retry.`
+        );
+      }
+
+      if (isCancelling) {
+        for (const item of order.items || []) {
+          await tx.inventory.updateMany({
+            where: { warehouseId: order.warehouseId, variantId: item.variantId },
+            data: { stockAvailable: { increment: item.quantity } },
+          });
+          restoredItemsCount += item.quantity;
+        }
+      }
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: dto.status,
+          actorUserId: adminUserId,
+          actorRole,
+          note: isCancelling
+            ? `Cancelled by ${actorRole} (restored ${restoredItemsCount} unit(s) to inventory)`
+            : `Updated by ${actorRole}`,
+        },
+      });
+
+      return tx.order.findUniqueOrThrow({ where: { id: order.id } });
     });
 
     await this.auditService.log({
       actorUserId: adminUserId,
       actorRole,
-      action: 'ORDER_STATUS_UPDATED',
+      action: isCancelling ? 'ORDER_CANCELLED_BY_ADMIN' : 'ORDER_STATUS_UPDATED',
       entityType: 'Order',
       entityId: order.orderNumber,
-      diff: { from: order.status, to: dto.status },
+      diff: {
+        from: order.status,
+        to: dto.status,
+        ...(isCancelling ? { restoredUnits: restoredItemsCount } : {}),
+      },
     });
 
     const templateForStatus =
@@ -393,6 +525,19 @@ export class AdminService {
 
   async upsertCoupon(adminUserId: string, actorRole: string, dto: AdminUpsertCouponDto) {
     const code = dto.code.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
+      throw new BadRequestException(
+        'Coupon code must be 3-40 characters using only letters, numbers, hyphens, or underscores.'
+      );
+    }
+    if (dto.discountType === 'percentage' && dto.discountValue > 100) {
+      throw new BadRequestException('Percentage coupon discount cannot exceed 100%.');
+    }
+    const expiresAtRaw = dto.expiresAt || '2027-12-31T23:59:59.000Z';
+    const expiresAtDate = new Date(expiresAtRaw);
+    if (Number.isNaN(expiresAtDate.getTime())) {
+      throw new BadRequestException('Invalid coupon expiry date.');
+    }
     const coupon = await this.prisma.coupon.upsert({
       where: { code },
       update: {
@@ -401,7 +546,7 @@ export class AdminService {
         ...(dto.minOrderPaise !== undefined ? { minOrderPaise: dto.minOrderPaise } : {}),
         ...(dto.maxDiscPaise !== undefined ? { maxDiscPaise: dto.maxDiscPaise } : {}),
         ...(dto.usageLimit !== undefined ? { usageLimit: dto.usageLimit } : {}),
-        ...(dto.expiresAt ? { expiresAt: new Date(dto.expiresAt) } : {}),
+        ...(dto.expiresAt ? { expiresAt: expiresAtDate } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
       },
@@ -412,7 +557,7 @@ export class AdminService {
         minOrderPaise: dto.minOrderPaise ?? 0,
         maxDiscPaise: dto.maxDiscPaise ?? 0,
         usageLimit: dto.usageLimit ?? 100,
-        expiresAt: new Date(dto.expiresAt || '2027-12-31T23:59:59.000Z'),
+        expiresAt: expiresAtDate,
         isActive: dto.isActive !== undefined ? dto.isActive : true,
         description: dto.description || null,
       },

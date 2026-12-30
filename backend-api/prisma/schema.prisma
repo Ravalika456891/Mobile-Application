@@ -41,8 +41,10 @@ model User {
   productAlerts      ProductAlert[]
   feedbacks          CustomerFeedback[]
   supportRequests    SupportRequest[]
-  deliveriesAssigned Delivery[]           @relation("DeliveryPartner")
-  auditLogs          AuditLog[]
+  deliveriesAssigned  Delivery[]           @relation("DeliveryPartner")
+  auditLogs           AuditLog[]
+  passwordResetTokens PasswordResetToken[]
+  verificationOtps    VerificationOtp[]
 
   @@index([email])
   @@index([phoneE164])
@@ -1037,6 +1039,46 @@ model BackupRecord {
   retentionDays Int       @default(35)
   startedAt     DateTime  @default(now())
   completedAt   DateTime?
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, consumedAt])
+  @@index([expiresAt])
+}
+
+model VerificationOtp {
+  id          String    @id @default(uuid())
+  userId      String
+  email       String
+  purpose     String    @default("email_verification")
+  codeHash    String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, consumedAt])
+  @@index([email, purpose])
+  @@index([expiresAt])
+}
+
+model LoginThrottle {
+  key         String    @id
+  failedCount Int       @default(0)
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
 }
 
 

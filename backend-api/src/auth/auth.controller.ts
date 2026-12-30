@@ -5,6 +5,7 @@ import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-use
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
 import {
+  ChangePasswordDto,
   FirebaseExchangeDto,
   ForgotPasswordDto,
   LoginDto,
@@ -12,6 +13,7 @@ import {
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyEmailOtpDto,
 } from './dto/auth.dto';
 
 @ApiTags('auth')
@@ -38,7 +40,7 @@ export class AuthController {
   }
 
   @Post('admin/login')
-  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   adminLogin(@Body() dto: LoginDto) {
     return this.authService.login(dto, 'admin');
   }
@@ -72,6 +74,30 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
+  }
+
+  @Post('change-password')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  changePassword(@CurrentUser() user: AuthenticatedUser, @Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(user.id, dto);
+  }
+
+  @Post('send-email-otp')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  sendEmailOtp(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.sendEmailVerificationOtp(user.id);
+  }
+
+  @Post('verify-email-otp')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  verifyEmailOtp(@CurrentUser() user: AuthenticatedUser, @Body() dto: VerifyEmailOtpDto) {
+    return this.authService.verifyEmailOtp(user.id, dto);
   }
 
   @Get('me')

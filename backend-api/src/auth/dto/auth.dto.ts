@@ -91,3 +91,24 @@ export class FirebaseExchangeDto {
   @MaxLength(20)
   phoneNumber?: string;
 }
+
+export class ChangePasswordDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  currentPassword: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword: string;
+}
+
+export class VerifyEmailOtpDto {
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Verification code must be a 6-digit number.' })
+  otp: string;
+}

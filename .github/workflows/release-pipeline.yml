@@ -37,7 +37,7 @@ jobs:
       - name: Secret hygiene scan
         run: |
           cd QuickMart
-          if grep -rn "rzp_live_\|sk_live_\|BEGIN PRIVATE KEY" src/ admin-dashboard/src/ backend-api/src/ --exclude-dir=node_modules | grep -v "startsWith('rzp_live_')"; then
+          if grep -rnE "rzp_live_[A-Za-z0-9]{10,}|sk_live_[A-Za-z0-9]{10,}|BEGIN ([A-Z ]+ )?PRIVATE KEY" src/ admin-dashboard/src/ backend-api/src/ --exclude-dir=node_modules; then
             echo "Forbidden live key or private key detected in source!"
             exit 1
           fi

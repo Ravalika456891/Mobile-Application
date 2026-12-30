@@ -30,7 +30,75 @@ export interface SmtpConfigStatus {
   hasPass: boolean;
   hasFrom: boolean;
   hasAdminEmail: boolean;
+  allowlistConfigured: boolean;
+  allowlistCount: number;
   transportInstalled: boolean;
+}
+
+export function parseSmtpAllowlist(raw: string | undefined): Set<string> {
+  return new Set(
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Fail-closed server-side recipient allowlist check.
+ * - Whenever SMTP_RECIPIENT_ALLOWLIST is configured, only exact matches are permitted.
+ * - In staging with SMTP_AUTO_SEND_ENABLED=true, an empty allowlist fails closed.
+ */
+export function evaluateSmtpRecipientAllowlist(
+  recipientEmail: string,
+  env: NodeJS.ProcessEnv = process.env
+): { allowed: boolean; status: string } {
+  const normalized = String(recipientEmail || '').trim().toLowerCase();
+  if (!normalized || !normalized.includes('@')) {
+    return { allowed: false, status: 'skipped_no_recipient' };
+  }
+  const allowlist = parseSmtpAllowlist(env.SMTP_RECIPIENT_ALLOWLIST);
+  const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+  const autoSend = String(env.SMTP_AUTO_SEND_ENABLED || 'false').trim().toLowerCase() === 'true';
+
+  if (allowlist.size > 0) {
+    return allowlist.has(normalized)
+      ? { allowed: true, status: 'allowed' }
+      : { allowed: false, status: 'blocked_by_allowlist' };
+  }
+  if (appEnv === 'staging' && autoSend) {
+    return { allowed: false, status: 'blocked_allowlist_required_in_staging' };
+  }
+  return { allowed: true, status: 'allowed' };
+}
+
+export interface SmtpErrorClassification {
+  category: 'transient' | 'permanent' | 'ambiguous';
+  code: string;
+}
+
+const TRANSIENT_CODES = new Set(['ECONNECTION', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ESOCKET']);
+const PERMANENT_CODES = new Set(['EAUTH', 'EENVELOPE', 'EMESSAGE', 'ESTREAM']);
+
+/**
+ * Classifies SMTP errors so retries only happen on clearly temporary failures.
+ * Ambiguous failures (e.g., timeout during DATA / message acceptance) are never blindly resent.
+ */
+export function classifySmtpError(err: any): SmtpErrorClassification {
+  const code = String(err?.code || 'SMTP_ERROR').toUpperCase();
+  const responseCode = typeof err?.responseCode === 'number' ? err.responseCode : 0;
+  const command = String(err?.command || '').toUpperCase();
+
+  if (responseCode >= 500 || PERMANENT_CODES.has(code)) {
+    return { category: 'permanent', code };
+  }
+  if (command === 'DATA' || (code === 'ETIMEDOUT' && command !== 'CONN' && command !== 'EHLO')) {
+    return { category: 'ambiguous', code };
+  }
+  if ((responseCode >= 400 && responseCode < 500) || TRANSIENT_CODES.has(code)) {
+    return { category: 'transient', code };
+  }
+  return { category: 'ambiguous', code };
 }
 
 @Injectable()
@@ -49,6 +117,7 @@ export class NotificationsService {
     const from = String(process.env.SMTP_FROM || '').trim();
     const adminEmail = String(process.env.ADMIN_EMAIL || '').trim();
     const autoSendEnabled = String(process.env.SMTP_AUTO_SEND_ENABLED || 'false').trim().toLowerCase() === 'true';
+    const allowlist = parseSmtpAllowlist(process.env.SMTP_RECIPIENT_ALLOWLIST);
 
     let transportInstalled = false;
     try {
@@ -68,6 +137,8 @@ export class NotificationsService {
       hasPass: Boolean(pass),
       hasFrom: Boolean(from),
       hasAdminEmail: Boolean(adminEmail),
+      allowlistConfigured: allowlist.size > 0,
+      allowlistCount: allowlist.size,
       transportInstalled,
     };
   }
@@ -113,6 +184,18 @@ export class NotificationsService {
       if (existingEvent) {
         return { status: 'deduped', emailStatus: 'deduped', deduped: true };
       }
+      if (!input.userId && input.emailTemplate) {
+        const existingSystemLog = await this.prisma.systemEvent.findFirst({
+          where: {
+            category: 'notification',
+            metaJson: { path: ['dedupeKey'], equals: input.dedupeKey },
+          },
+          select: { id: true },
+        });
+        if (existingSystemLog) {
+          return { status: 'deduped', emailStatus: 'deduped', deduped: true };
+        }
+      }
 
       let promotionalOptIn = true;
       if (input.userId && input.channelType === 'promotional') {
@@ -150,45 +233,65 @@ export class NotificationsService {
         });
       }
 
-      let emailStatus = 'skipped_no_template';
+      let emailStatus = policy.send ? 'skipped_no_template' : policy.status;
       let smtpMessageId: string | null = null;
+      let smtpAttempts = 0;
       if (policy.send && input.emailTemplate) {
-        const rendered = renderQuickMartEmail(input.emailTemplate, input.templateData || {});
+        let resolvedEmail = input.recipientEmail ? String(input.recipientEmail).trim() : '';
+        const mergedTemplateData: Record<string, unknown> = { ...(input.templateData || {}) };
+
+        // Centrally resolve missing recipientEmail and customerName from PostgreSQL User
+        if (input.userId && (!resolvedEmail || !mergedTemplateData.customerName)) {
+          const recipient = await this.prisma.user.findUnique({
+            where: { id: input.userId },
+            select: { email: true, fullName: true },
+          });
+          if (recipient) {
+            if (!resolvedEmail) resolvedEmail = recipient.email;
+            if (!mergedTemplateData.customerName && recipient.fullName) {
+              mergedTemplateData.customerName = recipient.fullName;
+            }
+          }
+        }
+
+        const rendered = renderQuickMartEmail(input.emailTemplate, mergedTemplateData);
         const smtp = this.getSmtpStatus();
         if (!smtp.configured) {
           emailStatus = 'skipped_smtp_unconfigured';
         } else if (!smtp.transportInstalled) {
           emailStatus = 'awaiting_nodemailer_approval';
-        } else if (!smtp.autoSendEnabled && input.category !== 'admin') {
+        } else if (!smtp.autoSendEnabled) {
           emailStatus = 'held_until_test_verified';
-        } else if (!input.recipientEmail) {
+        } else if (!resolvedEmail) {
           emailStatus = 'skipped_no_recipient';
         } else {
           const delivery = await this.sendEmailViaSmtp({
-            to: input.recipientEmail,
+            to: resolvedEmail,
             subject: rendered.subject,
             html: rendered.html,
             text: rendered.text,
           });
           emailStatus = delivery.status;
           smtpMessageId = delivery.messageId || null;
+          smtpAttempts = delivery.attempts || 1;
         }
 
         await this.prisma.systemEvent.create({
           data: {
-            severity: emailStatus === 'failed_smtp' ? 'Medium' : 'Low',
+            severity: emailStatus === 'failed_smtp' || emailStatus === 'ambiguous_delivery' ? 'Medium' : 'Low',
             category: 'notification',
             message: `Email [${input.emailTemplate}] ${emailStatus} (${input.eventType})`,
             metaJson: {
               eventType: input.eventType,
               emailStatus,
+              attempts: smtpAttempts,
               messageId: smtpMessageId,
               subject: rendered.subject,
               orderId: input.orderId || null,
               productId: input.productId || null,
               targetScreen: input.targetScreen || null,
               dedupeKey: input.dedupeKey,
-              hasRecipient: Boolean(input.recipientEmail),
+              hasRecipient: Boolean(resolvedEmail),
               recordedAt: new Date().toISOString(),
             },
           },
@@ -324,40 +427,71 @@ export class NotificationsService {
     subject: string;
     html: string;
     text: string;
-  }): Promise<{ sent: boolean; status: string; messageId?: string; error?: string }> {
+  }): Promise<{ sent: boolean; status: string; messageId?: string; error?: string; attempts?: number }> {
     const smtp = this.getSmtpStatus();
     if (!smtp.configured || !smtp.transportInstalled) {
-      return { sent: false, status: smtp.configured ? 'awaiting_nodemailer_approval' : 'skipped_smtp_unconfigured' };
+      return {
+        sent: false,
+        status: smtp.configured ? 'awaiting_nodemailer_approval' : 'skipped_smtp_unconfigured',
+        attempts: 0,
+      };
     }
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const nodemailer = require('nodemailer');
-      const transporter = nodemailer.createTransport({
-        host: smtp.host,
-        port: smtp.port,
-        secure: smtp.secure,
-        auth: {
-          user: String(process.env.SMTP_USER || '').trim(),
-          pass: String(process.env.SMTP_PASS || '').trim(),
-        },
-        tls: { rejectUnauthorized: true },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
-      });
 
-      const info = await transporter.sendMail({
-        from: String(process.env.SMTP_FROM || '').trim(),
-        to: params.to.trim(),
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-      });
-
-      return { sent: true, status: 'sent', messageId: info?.messageId };
-    } catch (err: any) {
-      const code = String(err?.code || 'SMTP_ERROR');
-      return { sent: false, status: 'failed_smtp', error: code };
+    // Hard fail-closed server-side recipient allowlist check before any SMTP connection
+    const allowCheck = evaluateSmtpRecipientAllowlist(params.to, process.env);
+    if (!allowCheck.allowed) {
+      return {
+        sent: false,
+        status: allowCheck.status,
+        attempts: 0,
+      };
     }
+
+    const maxAttempts = 3; // 1 initial + up to 2 bounded retries on transient errors only
+    const backoffMs = [250, 750];
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nodemailer = require('nodemailer');
+
+    let lastCode = 'SMTP_ERROR';
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.secure,
+          auth: {
+            user: String(process.env.SMTP_USER || '').trim(),
+            pass: String(process.env.SMTP_PASS || '').trim(),
+          },
+          tls: { rejectUnauthorized: true },
+          connectionTimeout: 10000,
+          greetingTimeout: 10000,
+          socketTimeout: 15000,
+        });
+
+        const info = await transporter.sendMail({
+          from: String(process.env.SMTP_FROM || '').trim(),
+          to: params.to.trim(),
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        });
+
+        return { sent: true, status: 'sent', messageId: info?.messageId, attempts: attempt };
+      } catch (err: any) {
+        const classified = classifySmtpError(err);
+        lastCode = classified.code;
+        if (classified.category === 'ambiguous') {
+          // Do not blindly resend when acceptance state is uncertain
+          return { sent: false, status: 'ambiguous_delivery', error: lastCode, attempts: attempt };
+        }
+        if (classified.category === 'permanent' || attempt === maxAttempts) {
+          return { sent: false, status: 'failed_smtp', error: lastCode, attempts: attempt };
+        }
+        await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt - 1] || 500));
+      }
+    }
+
+    return { sent: false, status: 'failed_smtp', error: lastCode, attempts: maxAttempts };
   }
 }

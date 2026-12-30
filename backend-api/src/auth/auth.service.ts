@@ -21,26 +21,25 @@ import { resolveJwtAccessSecret } from '../common/jwt-secret.util';
 import { resolveEffectiveAdminAccess } from '../admin/rbac.util';
 import { FirebaseCertFetchError, verifyFirebaseIdToken } from './firebase-token.util';
 import {
+  ChangePasswordDto,
   FirebaseExchangeDto,
   ForgotPasswordDto,
   LoginDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyEmailOtpDto,
 } from './dto/auth.dto';
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const EMAIL_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
 const DUMMY_TIMING_HASH = bcrypt.hashSync('quickmart_dummy_timing_pad_only', 12);
 
 @Injectable()
 export class AuthService {
-  private readonly failedAttempts = new Map<string, { count: number; lockedUntil: number }>();
-  private readonly passwordResetTokens = new Map<
-    string,
-    { userId: string; email: string; expiresAt: number }
-  >();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -50,6 +49,48 @@ export class AuthService {
 
   private hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  private hashOtpCode(userId: string, purpose: string, code: string): string {
+    return crypto
+      .createHmac('sha256', resolveJwtAccessSecret())
+      .update(`${userId}:${purpose}:${code}`)
+      .digest('hex');
+  }
+
+  private timingSafeHexEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'hex');
+    const bufB = Buffer.from(b, 'hex');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  private async getActiveLockout(key: string): Promise<{ retryAfterMs: number } | null> {
+    const row = await this.prisma.loginThrottle.findUnique({ where: { key } });
+    if (!row?.lockedUntil) return null;
+    const retryAfterMs = row.lockedUntil.getTime() - Date.now();
+    return retryAfterMs > 0 ? { retryAfterMs } : null;
+  }
+
+  private async recordFailedLoginAttempt(key: string): Promise<{ failedCount: number; locked: boolean }> {
+    const now = new Date();
+    const existing = await this.prisma.loginThrottle.findUnique({ where: { key } });
+    const windowExpired = existing?.lockedUntil ? existing.lockedUntil.getTime() <= now.getTime() : false;
+    const nextCount = (windowExpired ? 0 : existing?.failedCount || 0) + 1;
+    const lockedUntil =
+      nextCount >= MAX_FAILED_LOGIN_ATTEMPTS
+        ? new Date(now.getTime() + LOGIN_LOCKOUT_WINDOW_MS)
+        : null;
+    await this.prisma.loginThrottle.upsert({
+      where: { key },
+      update: { failedCount: nextCount, lockedUntil },
+      create: { key, failedCount: nextCount, lockedUntil },
+    });
+    return { failedCount: nextCount, locked: Boolean(lockedUntil) };
+  }
+
+  private async clearLoginThrottle(key: string): Promise<void> {
+    await this.prisma.loginThrottle.deleteMany({ where: { key } });
   }
 
   private async issueTokens(user: {
@@ -172,16 +213,15 @@ export class AuthService {
 
   async login(dto: LoginDto, portal?: 'customer' | 'admin') {
     const email = dto.email.trim().toLowerCase();
-    const now = Date.now();
-    const tracker = this.failedAttempts.get(email);
-    if (tracker && tracker.lockedUntil > now) {
+    const activeLockout = await this.getActiveLockout(email);
+    if (activeLockout) {
       await this.auditService.log({
         actorUserId: undefined,
         actorRole: 'anonymous',
         action: 'AUTH_LOGIN_LOCKED',
         entityType: 'User',
         entityId: email,
-        diff: { email, retryAfterMs: tracker.lockedUntil - now },
+        diff: { retryAfterMs: activeLockout.retryAfterMs },
       });
       throw new HttpException(
         'Too many failed sign-in attempts. Please try again in 15 minutes.',
@@ -207,10 +247,7 @@ export class AuthService {
     if (!user || !user.isActive) {
       // Constant-time timing padding to prevent email enumeration
       await bcrypt.compare(dto.password, DUMMY_TIMING_HASH);
-      const isActiveWindow = tracker && (tracker.lockedUntil === 0 || tracker.lockedUntil > now);
-      const nextCount = (isActiveWindow ? tracker.count : 0) + 1;
-      const lockedUntil = nextCount >= MAX_FAILED_LOGIN_ATTEMPTS ? now + LOGIN_LOCKOUT_WINDOW_MS : 0;
-      this.failedAttempts.set(email, { count: nextCount, lockedUntil });
+      const { failedCount, locked } = await this.recordFailedLoginAttempt(email);
       await this.auditService.log({
         actorUserId: user?.id,
         actorRole: 'anonymous',
@@ -218,12 +255,11 @@ export class AuthService {
         entityType: 'User',
         entityId: user?.id || email,
         diff: {
-          email,
           reason: !user ? 'unknown_account' : 'inactive_account',
-          failedAttempts: nextCount,
+          failedAttempts: failedCount,
         },
       });
-      if (lockedUntil > now) {
+      if (locked) {
         throw new HttpException(
           'Too many failed sign-in attempts. Please try again in 15 minutes.',
           HttpStatus.TOO_MANY_REQUESTS
@@ -234,19 +270,16 @@ export class AuthService {
 
     const matches = await bcrypt.compare(dto.password, user.passwordHash);
     if (!matches) {
-      const isActiveWindow = tracker && (tracker.lockedUntil === 0 || tracker.lockedUntil > now);
-      const nextCount = (isActiveWindow ? tracker.count : 0) + 1;
-      const lockedUntil = nextCount >= MAX_FAILED_LOGIN_ATTEMPTS ? now + LOGIN_LOCKOUT_WINDOW_MS : 0;
-      this.failedAttempts.set(email, { count: nextCount, lockedUntil });
+      const { failedCount, locked } = await this.recordFailedLoginAttempt(email);
       await this.auditService.log({
         actorUserId: user.id,
         actorRole: user.userRoles[0]?.role?.code || 'customer',
         action: 'AUTH_LOGIN_FAILED',
         entityType: 'User',
         entityId: user.id,
-        diff: { email, reason: 'invalid_password', failedAttempts: nextCount },
+        diff: { reason: 'invalid_password', failedAttempts: failedCount },
       });
-      if (lockedUntil > now) {
+      if (locked) {
         throw new HttpException(
           'Too many failed sign-in attempts. Please try again in 15 minutes.',
           HttpStatus.TOO_MANY_REQUESTS
@@ -255,7 +288,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
-    this.failedAttempts.delete(email);
+    await this.clearLoginThrottle(email);
     const roles = user.userRoles.map((ur) => ur.role.code);
     const effectiveRoles = roles.length > 0 ? roles : ['customer'];
     const customModulesByRole: Record<string, string[]> = {};
@@ -440,12 +473,19 @@ export class AuthService {
     let rawToken: string | undefined;
 
     if (user && user.isActive) {
+      const now = new Date();
       rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = this.hashToken(rawToken);
-      this.passwordResetTokens.set(tokenHash, {
-        userId: user.id,
-        email,
-        expiresAt: Date.now() + PASSWORD_RESET_TTL_MS,
+      const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+
+      await this.prisma.$transaction(async (tx) => {
+        await tx.passwordResetToken.updateMany({
+          where: { userId: user.id, consumedAt: null },
+          data: { consumedAt: now },
+        });
+        await tx.passwordResetToken.create({
+          data: { userId: user.id, tokenHash, expiresAt },
+        });
       });
 
       await this.auditService.log({
@@ -467,7 +507,7 @@ export class AuthService {
           body: 'A single-use account recovery request was recorded for your QuickMart account.',
           dedupeKey: `pw_reset_${user.id}_${Math.floor(Date.now() / 60000)}`,
           emailTemplate: 'password_reset',
-          templateData: { customerName: user.fullName },
+          templateData: { customerName: user.fullName, resetToken: rawToken },
         })
         .catch(() => {});
     }
@@ -490,40 +530,265 @@ export class AuthService {
     }
 
     const tokenHash = this.hashToken(dto.token.trim());
-    const entry = this.passwordResetTokens.get(tokenHash);
-    if (!entry || entry.expiresAt < Date.now()) {
-      if (entry) this.passwordResetTokens.delete(tokenHash);
+    const now = new Date();
+    const stored = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: { select: { id: true, email: true, isActive: true } } },
+    });
+    if (!stored || stored.consumedAt || stored.expiresAt < now || !stored.user.isActive) {
       throw new BadRequestException(
         'Password reset link or code is invalid or expired. Please request a new one.'
       );
     }
 
-    this.passwordResetTokens.delete(tokenHash);
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
-
-    await this.prisma.user.update({
-      where: { id: entry.userId },
-      data: { passwordHash },
+    await this.prisma.$transaction(async (tx) => {
+      // Atomic single-use consume prevents concurrent reuse
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: stored.id, consumedAt: null },
+        data: { consumedAt: now },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException(
+          'Password reset link or code is invalid or expired. Please request a new one.'
+        );
+      }
+      await tx.user.update({
+        where: { id: stored.userId },
+        data: { passwordHash },
+      });
+      await tx.refreshToken.updateMany({
+        where: { userId: stored.userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await tx.loginThrottle.deleteMany({ where: { key: stored.user.email } });
     });
-
-    await this.prisma.refreshToken.updateMany({
-      where: { userId: entry.userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-
-    this.failedAttempts.delete(entry.email);
 
     await this.auditService.log({
-      actorUserId: entry.userId,
+      actorUserId: stored.userId,
       actorRole: 'customer',
       action: 'AUTH_PASSWORD_RESET_COMPLETED',
       entityType: 'User',
-      entityId: entry.userId,
+      entityId: stored.userId,
     });
+
+    this.notifications
+      ?.dispatchEventNotification({
+        userId: stored.userId,
+        recipientEmail: stored.user.email,
+        channelType: 'transactional',
+        category: 'auth',
+        eventType: 'password_changed',
+        title: 'Account Credentials Updated',
+        body: 'Your QuickMart sign-in credentials were reset and previous sessions were signed out.',
+        dedupeKey: `pw_changed_reset_${stored.id}`,
+        emailTemplate: 'password_changed',
+        templateData: { changeMethod: 'reset using a single-use recovery code' },
+      })
+      .catch(() => {});
 
     return {
       reset: true,
       message: 'Your password has been updated. Please log in with your new password.',
+    };
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, passwordHash: true, isActive: true },
+    });
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Account not found or inactive.');
+    }
+
+    const matches = await bcrypt.compare(dto.currentPassword, user.passwordHash);
+    if (!matches) {
+      throw new BadRequestException('Current password is incorrect.');
+    }
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('New password must be different from your current password.');
+    }
+    const pwCheck = validateStrongPassword(dto.newPassword);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
+      await tx.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+    });
+
+    await this.auditService.log({
+      actorUserId: user.id,
+      actorRole: 'customer',
+      action: 'AUTH_PASSWORD_CHANGED',
+      entityType: 'User',
+      entityId: user.id,
+    });
+
+    this.notifications
+      ?.dispatchEventNotification({
+        userId: user.id,
+        recipientEmail: user.email,
+        channelType: 'transactional',
+        category: 'auth',
+        eventType: 'password_changed',
+        title: 'Account Credentials Updated',
+        body: 'Your QuickMart sign-in credentials were updated and previous sessions were signed out.',
+        dedupeKey: `pw_changed_${user.id}_${Math.floor(Date.now() / 60000)}`,
+        emailTemplate: 'password_changed',
+        templateData: { changeMethod: 'changed from your account settings' },
+      })
+      .catch(() => {});
+
+    return {
+      changed: true,
+      message: 'Your password has been changed. Please sign in again on all devices.',
+    };
+  }
+
+  async sendEmailVerificationOtp(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, fullName: true, email: true, emailVerified: true, isActive: true },
+    });
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Account not found or inactive.');
+    }
+    if (user.emailVerified) {
+      return { sent: false, alreadyVerified: true, message: 'Your email is already verified.' };
+    }
+
+    const now = new Date();
+    const recent = await this.prisma.verificationOtp.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'email_verification',
+        createdAt: { gte: new Date(now.getTime() - EMAIL_OTP_RESEND_COOLDOWN_MS) },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (recent) {
+      const waitSeconds = Math.max(
+        1,
+        Math.ceil((recent.createdAt.getTime() + EMAIL_OTP_RESEND_COOLDOWN_MS - now.getTime()) / 1000)
+      );
+      throw new HttpException(
+        `Please wait ${waitSeconds} seconds before requesting another verification code.`,
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const codeHash = this.hashOtpCode(user.id, 'email_verification', otpCode);
+    const expiresAt = new Date(now.getTime() + EMAIL_OTP_TTL_MS);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.verificationOtp.updateMany({
+        where: { userId: user.id, purpose: 'email_verification', consumedAt: null },
+        data: { consumedAt: now },
+      });
+      await tx.verificationOtp.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          purpose: 'email_verification',
+          codeHash,
+          maxAttempts: EMAIL_OTP_MAX_ATTEMPTS,
+          expiresAt,
+        },
+      });
+    });
+
+    await this.auditService.log({
+      actorUserId: user.id,
+      actorRole: 'customer',
+      action: 'AUTH_EMAIL_OTP_SENT',
+      entityType: 'User',
+      entityId: user.id,
+    });
+
+    this.notifications
+      ?.dispatchEventNotification({
+        userId: user.id,
+        recipientEmail: user.email,
+        channelType: 'transactional',
+        category: 'auth',
+        eventType: 'email_verification',
+        title: 'Email Verification Requested',
+        body: 'A single-use verification code was sent to your registered email address.',
+        dedupeKey: `email_otp_${user.id}_${Math.floor(Date.now() / 60000)}`,
+        emailTemplate: 'email_verification',
+        templateData: { customerName: user.fullName, otpCode },
+      })
+      .catch(() => {});
+
+    return {
+      sent: true,
+      expiresInSeconds: Math.floor(EMAIL_OTP_TTL_MS / 1000),
+      message: 'A 6-digit verification code has been sent to your registered email address.',
+      ...(process.env.NODE_ENV !== 'production' && resolveAppEnv(process.env) === 'development'
+        ? { devOtp: otpCode }
+        : {}),
+    };
+  }
+
+  async verifyEmailOtp(userId: string, dto: VerifyEmailOtpDto) {
+    const now = new Date();
+    const record = await this.prisma.verificationOtp.findFirst({
+      where: { userId, purpose: 'email_verification', consumedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!record || record.expiresAt < now || record.attempts >= record.maxAttempts) {
+      throw new BadRequestException(
+        'Verification code is invalid or expired. Please request a new code.'
+      );
+    }
+
+    const expectedHash = this.hashOtpCode(userId, 'email_verification', dto.otp.trim());
+    if (!this.timingSafeHexEqual(record.codeHash, expectedHash)) {
+      await this.prisma.verificationOtp.update({
+        where: { id: record.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new BadRequestException(
+        'Verification code is invalid or expired. Please request a new code.'
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.verificationOtp.updateMany({
+        where: { id: record.id, consumedAt: null },
+        data: { consumedAt: now },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException(
+          'Verification code is invalid or expired. Please request a new code.'
+        );
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: { emailVerified: true },
+      });
+    });
+
+    await this.auditService.log({
+      actorUserId: userId,
+      actorRole: 'customer',
+      action: 'AUTH_EMAIL_VERIFIED',
+      entityType: 'User',
+      entityId: userId,
+    });
+
+    return {
+      verified: true,
+      message: 'Your email address has been verified.',
     };
   }
 
