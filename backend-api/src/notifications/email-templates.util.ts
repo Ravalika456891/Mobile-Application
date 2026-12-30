@@ -52,23 +52,33 @@ export function renderQuickMartEmail(
         'Browse fresh groceries, smart shopping lists, and fast delivery options right from the app.',
       ];
       break;
-    case 'email_verification':
+    case 'email_verification': {
+      const otpCode = typeof data.otpCode === 'string' && /^\d{6}$/.test(data.otpCode.trim())
+        ? data.otpCode.trim()
+        : '';
       subject = 'Verify your QuickMart email address';
       heading = 'Verify your email';
       bodyLines = [
-        `Hi ${safeName}, please verify your email address using the one-time link or code below.`,
-        'This verification expires automatically for your security. Do not share it with anyone.',
-      ];
+        `Hi ${safeName}, please verify your email address using the one-time code below.`,
+        otpCode ? `Your 6-digit verification code is: ${otpCode}` : '',
+        'This code expires in 10 minutes and can be used only once. Never share it with anyone.',
+      ].filter(Boolean);
       break;
-    case 'password_reset':
+    }
+    case 'password_reset': {
+      const resetToken = typeof data.resetToken === 'string' && data.resetToken.trim().length > 0
+        ? escapeHtml(data.resetToken.trim())
+        : '';
       subject = 'Reset your QuickMart password';
       heading = 'Password reset request';
       bodyLines = [
         `Hi ${safeName}, we received a request to reset your QuickMart password.`,
+        resetToken ? `Your single-use password reset code is: ${resetToken}` : '',
+        'This reset code is single-use and expires in 15 minutes.',
         'If you did not make this request, you can safely ignore this email — your password has not changed.',
-        'This reset token is single-use and expires shortly.',
-      ];
+      ].filter(Boolean);
       break;
+    }
     case 'order_confirmation':
       subject = `QuickMart Order Confirmed — #${orderNumber}`;
       heading = `Order #${orderNumber} confirmed`;
