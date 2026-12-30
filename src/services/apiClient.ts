@@ -349,6 +349,24 @@ export const QuickMartBackendApi = {
       body: payload,
       auth: false,
     }),
+  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    apiRequest<{ changed: boolean; message: string }>('/auth/change-password', {
+      method: 'POST',
+      body: payload,
+    }),
+  sendEmailOtp: () =>
+    apiRequest<{
+      sent: boolean;
+      alreadyVerified?: boolean;
+      expiresInSeconds?: number;
+      message: string;
+      devOtp?: string;
+    }>('/auth/send-email-otp', { method: 'POST' }),
+  verifyEmailOtp: (otp: string) =>
+    apiRequest<{ verified: boolean; message: string }>('/auth/verify-email-otp', {
+      method: 'POST',
+      body: { otp },
+    }),
   getProfile: () => apiRequest('/customers/me'),
   updateProfile: (payload: { fullName: string }) =>
     apiRequest('/customers/me', { method: 'PATCH', body: payload }),

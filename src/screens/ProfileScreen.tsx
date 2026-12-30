@@ -112,6 +112,103 @@ export const ProfileScreen: React.FC = () => {
   const [deleteReason, setDeleteReason] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [changePwdModalVisible, setChangePwdModalVisible] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [changePwdError, setChangePwdError] = useState('');
+  const [otpModalVisible, setOtpModalVisible] = useState(false);
+  const [otpInput, setOtpInput] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpStatusMsg, setOtpStatusMsg] = useState('');
+  const [otpErrorMsg, setOtpErrorMsg] = useState('');
+
+  const handleChangePassword = async () => {
+    setChangePwdError('');
+    if (!currentPasswordInput || !newPasswordInput) {
+      setChangePwdError('Enter both your current password and a new password.');
+      return;
+    }
+    if (newPasswordInput.length < 8) {
+      setChangePwdError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      setChangePwdError('New passwords do not match.');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const res = await QuickMartBackendApi.changePassword({
+        currentPassword: currentPasswordInput,
+        newPassword: newPasswordInput,
+      });
+      if (!res.ok) {
+        setChangePwdError(res.error || 'Unable to change password right now.');
+        return;
+      }
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmNewPasswordInput('');
+      setChangePwdModalVisible(false);
+      showToast('Password updated. Please sign in again on other devices.');
+    } catch {
+      setChangePwdError('Network error while updating password.');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleSendEmailOtp = async () => {
+    setOtpErrorMsg('');
+    setOtpStatusMsg('');
+    setOtpSending(true);
+    try {
+      const res = await QuickMartBackendApi.sendEmailOtp();
+      if (!res.ok) {
+        setOtpErrorMsg(res.error || 'Unable to send verification OTP.');
+        return;
+      }
+      if (res.data?.alreadyVerified) {
+        setOtpStatusMsg('Your email is already verified.');
+        await refreshEmailVerification();
+      } else {
+        setOtpStatusMsg(res.data?.message || 'A 6-digit code has been sent to your email.');
+      }
+    } catch {
+      setOtpErrorMsg('Network error while sending OTP.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async () => {
+    setOtpErrorMsg('');
+    setOtpStatusMsg('');
+    const cleanOtp = otpInput.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      setOtpErrorMsg('Enter the 6-digit verification code.');
+      return;
+    }
+    setOtpVerifying(true);
+    try {
+      const res = await QuickMartBackendApi.verifyEmailOtp(cleanOtp);
+      if (!res.ok) {
+        setOtpErrorMsg(res.error || 'Invalid or expired verification code.');
+        return;
+      }
+      setOtpInput('');
+      setOtpModalVisible(false);
+      await refreshEmailVerification();
+      showToast('Email verified successfully!');
+    } catch {
+      setOtpErrorMsg('Network error while verifying code.');
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
 
   const customerKey = currentUser?.uid || customerProfile?.uid || String(currentUser?.id || 'guest');
 
@@ -409,6 +506,25 @@ export const ProfileScreen: React.FC = () => {
               >
                 <Text style={styles.editProfileText}>Edit Profile</Text>
               </TouchableOpacity>
+
+              {isBackendConfigured() && !isEmailVerified && (
+                <TouchableOpacity
+                  style={[
+                    styles.editProfileBtn,
+                    { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+                  ]}
+                  onPress={() => {
+                    setOtpErrorMsg('');
+                    setOtpStatusMsg('');
+                    setOtpInput('');
+                    setOtpModalVisible(true);
+                  }}
+                >
+                  <Text style={[styles.editProfileText, { color: '#047857' }]}>
+                    Verify Email (OTP)
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               {supportsEmailVerificationLink && !isEmailVerified && (
                 <>
@@ -1150,6 +1266,25 @@ export const ProfileScreen: React.FC = () => {
           <Icon name="chevron-forward" size={16} color="#9CA3AF" />
         </TouchableOpacity>
 
+        {currentUser && isBackendConfigured() && (
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => {
+              setChangePwdError('');
+              setCurrentPasswordInput('');
+              setNewPasswordInput('');
+              setConfirmNewPasswordInput('');
+              setChangePwdModalVisible(true);
+            }}
+          >
+            <View style={styles.menuLeft}>
+              <Icon name="lock-closed-outline" size={18} color="#059669" />
+              <Text style={styles.menuText}>Change Password</Text>
+            </View>
+            <Icon name="chevron-forward" size={16} color="#9CA3AF" />
+          </TouchableOpacity>
+        )}
+
         {currentUser && (
           <TouchableOpacity
             style={styles.menuRow}
@@ -1253,6 +1388,192 @@ export const ProfileScreen: React.FC = () => {
                 activeOpacity={0.85}
               >
                 <Text style={styles.confirmLogoutText}>Log Out</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Change Password Modal */}
+      <Modal
+        visible={changePwdModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !changingPassword && setChangePwdModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Change Password</Text>
+              <TouchableOpacity
+                onPress={() => !changingPassword && setChangePwdModalVisible(false)}
+              >
+                <Icon name="close" size={22} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={{ fontSize: 12.5, color: '#475569', lineHeight: 18, marginBottom: 12 }}>
+              Updating your password revokes other active sessions for your account.
+            </Text>
+
+            {changePwdError ? (
+              <Text style={{ fontSize: 12, color: '#DC2626', fontWeight: '600', marginBottom: 8 }}>
+                {changePwdError}
+              </Text>
+            ) : null}
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Current Password *</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={currentPasswordInput}
+                onChangeText={setCurrentPasswordInput}
+                placeholder="Enter current password"
+                secureTextEntry
+                autoComplete="current-password"
+                editable={!changingPassword}
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>New Password (min 8 characters) *</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={newPasswordInput}
+                onChangeText={setNewPasswordInput}
+                placeholder="Enter new password"
+                secureTextEntry
+                autoComplete="new-password"
+                editable={!changingPassword}
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Confirm New Password *</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={confirmNewPasswordInput}
+                onChangeText={setConfirmNewPasswordInput}
+                placeholder="Re-enter new password"
+                secureTextEntry
+                autoComplete="new-password"
+                editable={!changingPassword}
+              />
+            </View>
+
+            <View style={styles.logoutModalActions}>
+              <TouchableOpacity
+                style={styles.cancelLogoutBtn}
+                onPress={() => setChangePwdModalVisible(false)}
+                disabled={changingPassword}
+              >
+                <Text style={styles.cancelLogoutText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.confirmLogoutBtn, { backgroundColor: '#059669' }]}
+                onPress={handleChangePassword}
+                disabled={changingPassword}
+              >
+                {changingPassword ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.confirmLogoutText}>Update Password</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Verify Email OTP Modal */}
+      <Modal
+        visible={otpModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !otpSending && !otpVerifying && setOtpModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Verify Email (OTP)</Text>
+              <TouchableOpacity
+                onPress={() => !otpSending && !otpVerifying && setOtpModalVisible(false)}
+              >
+                <Icon name="close" size={22} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={{ fontSize: 12.5, color: '#475569', lineHeight: 18, marginBottom: 12 }}>
+              Request a 6-digit verification code for {displayEmail} and enter it below.
+            </Text>
+
+            {otpErrorMsg ? (
+              <Text style={{ fontSize: 12, color: '#DC2626', fontWeight: '600', marginBottom: 8 }}>
+                {otpErrorMsg}
+              </Text>
+            ) : null}
+
+            {otpStatusMsg ? (
+              <Text style={{ fontSize: 12, color: '#047857', fontWeight: '600', marginBottom: 8 }}>
+                {otpStatusMsg}
+              </Text>
+            ) : null}
+
+            <TouchableOpacity
+              style={[
+                styles.editProfileBtn,
+                {
+                  alignSelf: 'flex-start',
+                  marginBottom: 12,
+                  backgroundColor: '#EFF6FF',
+                  borderColor: '#BFDBFE',
+                },
+              ]}
+              onPress={handleSendEmailOtp}
+              disabled={otpSending || otpVerifying}
+            >
+              {otpSending ? (
+                <ActivityIndicator color="#1D4ED8" size="small" />
+              ) : (
+                <Text style={[styles.editProfileText, { color: '#1D4ED8' }]}>
+                  Send 6-Digit Code
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Verification Code (6 digits)</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={otpInput}
+                onChangeText={setOtpInput}
+                placeholder="123456"
+                keyboardType="number-pad"
+                maxLength={6}
+                editable={!otpVerifying}
+              />
+            </View>
+
+            <View style={styles.logoutModalActions}>
+              <TouchableOpacity
+                style={styles.cancelLogoutBtn}
+                onPress={() => setOtpModalVisible(false)}
+                disabled={otpSending || otpVerifying}
+              >
+                <Text style={styles.cancelLogoutText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.confirmLogoutBtn, { backgroundColor: '#059669' }]}
+                onPress={handleVerifyEmailOtp}
+                disabled={otpSending || otpVerifying}
+              >
+                {otpVerifying ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.confirmLogoutText}>Verify Email</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
