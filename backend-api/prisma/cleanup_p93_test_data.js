@@ -195,12 +195,12 @@ async function main() {
 
           await tx.auditLog.create({
             data: {
-              actorUserId: u.id,
+              actor: { connect: { id: u.id } },
               actorRole: 'system_staging_cleanup',
               action: 'ORDER_CANCELLED',
               entityType: 'Order',
               entityId: o.id,
-              diff: {
+              diffJson: {
                 reason: 'Option A controlled Phase 93 staging test cleanup',
                 fromStatus: o.status,
                 toStatus: 'Cancelled',
@@ -234,12 +234,12 @@ async function main() {
           });
           await tx.auditLog.create({
             data: {
-              actorUserId: u.id,
+              actor: { connect: { id: u.id } },
               actorRole: 'system_staging_cleanup',
               action: 'USER_STATUS_UPDATED',
               entityType: 'User',
               entityId: u.id,
-              diff: {
+              diffJson: {
                 fromIsActive: true,
                 toIsActive: false,
                 reason: 'Option A controlled Phase 93 staging test cleanup (no hard delete)',
