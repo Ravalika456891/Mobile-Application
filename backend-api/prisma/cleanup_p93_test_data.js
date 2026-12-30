@@ -84,7 +84,7 @@ async function main() {
         id: true,
         email: true,
         fullName: true,
-        status: true,
+        isActive: true,
         createdAt: true,
         orders: {
           orderBy: { createdAt: 'desc' },
@@ -101,7 +101,7 @@ async function main() {
               select: {
                 id: true,
                 variantId: true,
-                productName: true,
+                productNameSnapshot: true,
                 quantity: true,
               },
             },
@@ -118,7 +118,7 @@ async function main() {
 
     const inventoryImpacts = [];
     for (const u of users) {
-      console.log(`\n- User: ${u.id} | email=${u.email} | status=${u.status} | orders=${u.orders.length}`);
+      console.log(`\n- User: ${u.id} | email=${u.email} | isActive=${u.isActive} | orders=${u.orders.length}`);
       for (const o of u.orders) {
         const cancellable = CANCELLABLE_STATUSES.has(o.status);
         console.log(
@@ -134,7 +134,7 @@ async function main() {
           inventoryImpacts.push({
             orderNumber: o.orderNumber,
             variantId: item.variantId,
-            productName: item.productName,
+            productName: item.productNameSnapshot,
             qty: item.quantity,
             warehouseId: o.warehouseId,
             stockBefore: before,
@@ -226,11 +226,11 @@ async function main() {
       });
       revokedTokens += revokeRes.count;
 
-      if (u.status !== 'suspended') {
+      if (u.isActive) {
         await prisma.$transaction(async (tx) => {
           await tx.user.update({
             where: { id: u.id },
-            data: { status: 'suspended' },
+            data: { isActive: false },
           });
           await tx.auditLog.create({
             data: {
@@ -240,15 +240,15 @@ async function main() {
               entityType: 'User',
               entityId: u.id,
               diff: {
-                fromStatus: u.status,
-                toStatus: 'suspended',
+                fromIsActive: true,
+                toIsActive: false,
                 reason: 'Option A controlled Phase 93 staging test cleanup (no hard delete)',
               },
             },
           });
         });
         suspendedUsers++;
-        console.log(`[P93 Cleanup] SOFT-SUSPENDED test user ${u.email} (${u.id}); audit history preserved.`);
+        console.log(`[P93 Cleanup] SOFT-DEACTIVATED test user ${u.email} (${u.id}); audit history preserved.`);
       }
     }
 
