@@ -30,7 +30,46 @@ export interface SmtpConfigStatus {
   hasPass: boolean;
   hasFrom: boolean;
   hasAdminEmail: boolean;
+  allowlistConfigured: boolean;
+  allowlistCount: number;
   transportInstalled: boolean;
+}
+
+export function parseSmtpAllowlist(raw: string | undefined): Set<string> {
+  return new Set(
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Fail-closed server-side recipient allowlist check.
+ * - Whenever SMTP_RECIPIENT_ALLOWLIST is configured, only exact matches are permitted.
+ * - In staging with SMTP_AUTO_SEND_ENABLED=true, an empty allowlist fails closed.
+ */
+export function evaluateSmtpRecipientAllowlist(
+  recipientEmail: string,
+  env: NodeJS.ProcessEnv = process.env
+): { allowed: boolean; status: string } {
+  const normalized = String(recipientEmail || '').trim().toLowerCase();
+  if (!normalized || !normalized.includes('@')) {
+    return { allowed: false, status: 'skipped_no_recipient' };
+  }
+  const allowlist = parseSmtpAllowlist(env.SMTP_RECIPIENT_ALLOWLIST);
+  const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+  const autoSend = String(env.SMTP_AUTO_SEND_ENABLED || 'false').trim().toLowerCase() === 'true';
+
+  if (allowlist.size > 0) {
+    return allowlist.has(normalized)
+      ? { allowed: true, status: 'allowed' }
+      : { allowed: false, status: 'blocked_by_allowlist' };
+  }
+  if (appEnv === 'staging' && autoSend) {
+    return { allowed: false, status: 'blocked_allowlist_required_in_staging' };
+  }
+  return { allowed: true, status: 'allowed' };
 }
 
 export interface SmtpErrorClassification {
@@ -78,6 +117,7 @@ export class NotificationsService {
     const from = String(process.env.SMTP_FROM || '').trim();
     const adminEmail = String(process.env.ADMIN_EMAIL || '').trim();
     const autoSendEnabled = String(process.env.SMTP_AUTO_SEND_ENABLED || 'false').trim().toLowerCase() === 'true';
+    const allowlist = parseSmtpAllowlist(process.env.SMTP_RECIPIENT_ALLOWLIST);
 
     let transportInstalled = false;
     try {
@@ -97,6 +137,8 @@ export class NotificationsService {
       hasPass: Boolean(pass),
       hasFrom: Boolean(from),
       hasAdminEmail: Boolean(adminEmail),
+      allowlistConfigured: allowlist.size > 0,
+      allowlistCount: allowlist.size,
       transportInstalled,
     };
   }
@@ -391,6 +433,16 @@ export class NotificationsService {
       return {
         sent: false,
         status: smtp.configured ? 'awaiting_nodemailer_approval' : 'skipped_smtp_unconfigured',
+        attempts: 0,
+      };
+    }
+
+    // Hard fail-closed server-side recipient allowlist check before any SMTP connection
+    const allowCheck = evaluateSmtpRecipientAllowlist(params.to, process.env);
+    if (!allowCheck.allowed) {
+      return {
+        sent: false,
+        status: allowCheck.status,
         attempts: 0,
       };
     }
