@@ -311,6 +311,33 @@ export class AdminService {
       },
     });
 
+    const effectiveThreshold =
+      dto.lowStockThreshold !== undefined ? Math.max(0, dto.lowStockThreshold) : inv.lowStockThreshold;
+    const alertsEnabled = String(process.env.LOW_STOCK_ALERTS_ENABLED || 'true').trim().toLowerCase() !== 'false';
+    const adminEmail = String(process.env.ADMIN_EMAIL || '').trim();
+    if (alertsEnabled && nextAvailable <= effectiveThreshold && adminEmail) {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      this.notifications
+        ?.dispatchEventNotification({
+          recipientEmail: adminEmail,
+          channelType: 'transactional',
+          category: 'admin',
+          eventType: 'low_stock_alert',
+          title: `Low Stock: ${product.name}`,
+          body: `${product.name} (${variant.sku}) is at ${nextAvailable} available (threshold ${effectiveThreshold}).`,
+          dedupeKey: `low_stock_${inv.id}_${dayKey}`,
+          emailTemplate: 'low_stock_alert',
+          templateData: {
+            productName: product.name,
+            sku: variant.sku,
+            availableQty: nextAvailable,
+            threshold: effectiveThreshold,
+          },
+          productId: product.id,
+        })
+        .catch(() => {});
+    }
+
     return updated;
   }
 

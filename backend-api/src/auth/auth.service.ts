@@ -572,6 +572,21 @@ export class AuthService {
       entityId: stored.userId,
     });
 
+    this.notifications
+      ?.dispatchEventNotification({
+        userId: stored.userId,
+        recipientEmail: stored.user.email,
+        channelType: 'transactional',
+        category: 'auth',
+        eventType: 'password_changed',
+        title: 'Password Reset Successful',
+        body: 'Your QuickMart password was reset and previous sessions were signed out.',
+        dedupeKey: `pw_changed_reset_${stored.id}`,
+        emailTemplate: 'password_changed',
+        templateData: { changeMethod: 'reset using a single-use recovery code' },
+      })
+      .catch(() => {});
+
     return {
       reset: true,
       message: 'Your password has been updated. Please log in with your new password.',
@@ -616,6 +631,21 @@ export class AuthService {
       entityType: 'User',
       entityId: user.id,
     });
+
+    this.notifications
+      ?.dispatchEventNotification({
+        userId: user.id,
+        recipientEmail: user.email,
+        channelType: 'transactional',
+        category: 'auth',
+        eventType: 'password_changed',
+        title: 'Password Changed',
+        body: 'Your QuickMart password was changed and previous sessions were signed out.',
+        dedupeKey: `pw_changed_${user.id}_${Math.floor(Date.now() / 60000)}`,
+        emailTemplate: 'password_changed',
+        templateData: { changeMethod: 'changed from your account settings' },
+      })
+      .catch(() => {});
 
     return {
       changed: true,

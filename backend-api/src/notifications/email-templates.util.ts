@@ -2,6 +2,7 @@ export type QuickMartEmailTemplateKey =
   | 'welcome'
   | 'email_verification'
   | 'password_reset'
+  | 'password_changed'
   | 'order_confirmation'
   | 'order_cancelled'
   | 'order_dispatched'
@@ -77,6 +78,17 @@ export function renderQuickMartEmail(
         'This reset code is single-use and expires in 15 minutes.',
         'If you did not make this request, you can safely ignore this email — your password has not changed.',
       ].filter(Boolean);
+      break;
+    }
+    case 'password_changed': {
+      const changeMethod = escapeHtml(data.changeMethod || 'updated');
+      subject = 'Your QuickMart password was changed';
+      heading = 'Password updated';
+      bodyLines = [
+        `Hi ${safeName}, your QuickMart account password was successfully ${changeMethod}.`,
+        'All existing sessions have been signed out for your security.',
+        'If you did not make this change, contact QuickMart Support immediately.',
+      ];
       break;
     }
     case 'order_confirmation':
