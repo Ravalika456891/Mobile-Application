@@ -108,6 +108,8 @@ export function assertEnvironmentSafetyOnBoot(env: NodeJS.ProcessEnv = process.e
 }
 
 export const STAGING_ADMIN_PORTAL_ORIGIN = 'https://quickmart-admin-staging.vercel.app';
+export const STAGING_CUSTOMER_PREVIEW_ORIGIN =
+  'https://quickmart-pmz40vubq-ravalika456891.vercel.app';
 
 export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   const appEnv = resolveAppEnv(env);
@@ -118,8 +120,15 @@ export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string
     .filter(Boolean);
 
   if (parsed.length > 0) {
-    if (appEnv === 'staging' && !parsed.includes(STAGING_ADMIN_PORTAL_ORIGIN)) {
-      return [...parsed, STAGING_ADMIN_PORTAL_ORIGIN];
+    if (appEnv === 'staging') {
+      const merged = [...parsed];
+      if (!merged.includes(STAGING_ADMIN_PORTAL_ORIGIN)) {
+        merged.push(STAGING_ADMIN_PORTAL_ORIGIN);
+      }
+      if (!merged.includes(STAGING_CUSTOMER_PREVIEW_ORIGIN)) {
+        merged.push(STAGING_CUSTOMER_PREVIEW_ORIGIN);
+      }
+      return merged;
     }
     return parsed;
   }
@@ -128,5 +137,10 @@ export function resolveCorsOrigins(env: NodeJS.ProcessEnv = process.env): string
     throw new Error('[QuickMart EnvSafety] CORS_ORIGIN must be explicitly set in production.');
   }
 
-  return ['http://localhost:5173', 'http://localhost:8081', STAGING_ADMIN_PORTAL_ORIGIN];
+  return [
+    'http://localhost:5173',
+    'http://localhost:8081',
+    STAGING_ADMIN_PORTAL_ORIGIN,
+    STAGING_CUSTOMER_PREVIEW_ORIGIN,
+  ];
 }
