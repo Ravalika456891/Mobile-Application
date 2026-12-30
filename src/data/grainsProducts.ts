@@ -728,7 +728,7 @@ export const GRAINS_STAPLES_PRODUCTS: Product[] = [
     rating: 4.9,
     reviewsCount: 710,
     deliveryTimeMins: 12,
-    image: 'https://images.unsplash.com/photo-1585994192701-f1a505c8574a?w=600&auto=format&fit=crop&q=80',
+    image: 'https://images.pexels.com/photos/7717469/pexels-photo-7717469.jpeg?auto=compress&cs=tinysrgb&w=600',
     inStock: true,
     stockCount: 60,
     isVeg: true,

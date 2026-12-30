@@ -487,7 +487,7 @@ export const PHASE1_FOOD_PRODUCTS: Product[] = [
     rating: 4.9,
     reviewsCount: 710,
     deliveryTimeMins: 10,
-    image: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=600&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1472476443507-c7a5948772fc?w=600&auto=format&fit=crop&q=80',
     inStock: true,
     stockCount: 85,
     isVeg: true,

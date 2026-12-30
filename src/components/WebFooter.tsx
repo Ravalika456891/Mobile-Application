@@ -1,5 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Platform,
+  useWindowDimensions,
+} from 'react-native';
 import { PUBLIC_POLICIES, PolicySlug } from '../data/policies';
 
 interface WebFooterProps {
@@ -7,11 +14,13 @@ interface WebFooterProps {
 }
 
 /**
- * Compact website footer displayed only on Web so mobile bottom-nav layout remains untouched.
- * Links publicly to all 8 approved policy routes without requiring authentication.
+ * Compact website footer displayed on Tablet/Desktop Web (>= 768px) so narrow mobile
+ * viewports keep full content height above the bottom tab bar (all 8 policy links remain
+ * accessible under Account/Profile -> Legal & Policies on mobile).
  */
 export const WebFooter: React.FC<WebFooterProps> = ({ onOpenPolicy }) => {
-  if (Platform.OS !== 'web') return null;
+  const { width } = useWindowDimensions();
+  if (Platform.OS !== 'web' || width < 768) return null;
 
   return (
     <View style={styles.footer}>
