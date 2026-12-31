@@ -770,11 +770,15 @@ const styles = StyleSheet.create({
   searchBarFocused: {
     backgroundColor: '#FFFFFF',
     borderColor: '#059669',
+    borderWidth: 2,
     shadowColor: '#059669',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
+    shadowOpacity: 0.14,
     shadowRadius: 6,
     elevation: 2,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0 0 0 3px rgba(5, 150, 105, 0.16)' } as any)
+      : {}),
   },
   searchActionPill: {
     width: 30,
@@ -818,6 +822,9 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
     textAlignVertical: 'center',
     includeFontPadding: false,
+    ...(Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', outlineWidth: 0 } as any)
+      : {}),
   },
   clearBtn: {
     padding: 2,
