@@ -1399,7 +1399,7 @@ export const ProfileScreen: React.FC = () => {
         visible={changePwdModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !changingPassword && setChangePwdModalVisible(false)}
+        onRequestClose={() => { if (!changingPassword) setChangePwdModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -1491,7 +1491,7 @@ export const ProfileScreen: React.FC = () => {
         visible={otpModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !otpSending && !otpVerifying && setOtpModalVisible(false)}
+        onRequestClose={() => { if (!otpSending && !otpVerifying) setOtpModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -1585,7 +1585,7 @@ export const ProfileScreen: React.FC = () => {
         visible={deleteModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !deletingAccount && setDeleteModalVisible(false)}
+        onRequestClose={() => { if (!deletingAccount) setDeleteModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
