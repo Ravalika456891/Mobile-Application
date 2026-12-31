@@ -136,10 +136,27 @@ async function runTests() {
     /only reserve stock for your own order/
   );
 
-  // 7. QM-SEC-010: Failed-login audit logging & 5-attempt per-account lockout
+  // 7. QM-SEC-010: Failed-login audit logging & 5-attempt per-account lockout (persistent loginThrottle mock)
   const loggedEvents = [];
+  const throttleStore = new Map();
   const authLockSvc = new AuthService(
-    { user: { findUnique: async () => null } },
+    {
+      user: { findUnique: async () => null },
+      loginThrottle: {
+        findUnique: async ({ where }) => throttleStore.get(where.key) || null,
+        upsert: async ({ where, update, create }) => {
+          const next = throttleStore.has(where.key)
+            ? { ...throttleStore.get(where.key), ...update }
+            : { ...create };
+          throttleStore.set(where.key, next);
+          return next;
+        },
+        deleteMany: async ({ where }) => {
+          const existed = throttleStore.delete(where.key);
+          return { count: existed ? 1 : 0 };
+        },
+      },
+    },
     { signAsync: async () => 'x' },
     { log: async (entry) => loggedEvents.push(entry) }
   );
