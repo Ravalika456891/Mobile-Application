@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -90,7 +90,7 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ containerWidth }
   const { bannerWidth, isWideNav } = useResponsiveLayout();
   const slideWidth = containerWidth && containerWidth >= 260 ? containerWidth : bannerWidth;
   const { setSelectedCategory, setActiveTab } = useApp();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
   // Smooth automatic rotation synced with measured slideWidth

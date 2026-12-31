@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { ComponentRef, useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -46,7 +46,7 @@ export const Header: React.FC = () => {
   const [searchFocused, setSearchFocused] = useState(false);
   const cartScale = useRef(new Animated.Value(1)).current;
   const prevCartCountRef = useRef(cartCount);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCommittedQueryRef = useRef<string>(searchQuery);

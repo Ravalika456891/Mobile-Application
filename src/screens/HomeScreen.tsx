@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { ComponentRef, useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -80,7 +80,7 @@ export const HomeScreen: React.FC = () => {
   const [homeDepartment, setHomeDepartment] = useState<'all' | MasterDepartmentId>('all');
   const [homeGridLimit, setHomeGridLimit] = useState(12);
   const [measuredWidth, setMeasuredWidth] = useState(0);
-  const mainScrollRef = useRef<ScrollView>(null);
+  const mainScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const essentialsSectionYRef = useRef(0);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
