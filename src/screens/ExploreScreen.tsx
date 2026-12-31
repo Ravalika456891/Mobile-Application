@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -48,7 +48,7 @@ export const ExploreScreen: React.FC = () => {
   const [remoteDeptIds, setRemoteDeptIds] = useState<string[] | null>(null);
   const deptReqSeqRef = useRef(0);
   const deptCacheRef = useRef<Map<string, string[]>>(new Map());
-  const searchInputRef = useRef<TextInput>(null);
+  const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const effectiveGridWidth =
     measuredGridWidth > 0
