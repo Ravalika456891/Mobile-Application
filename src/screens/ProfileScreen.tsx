@@ -604,14 +604,14 @@ export const ProfileScreen: React.FC = () => {
       )}
 
       {/* Group 1: Orders & Shopping (Saved Addresses, My Orders, Wishlist) */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 10, rowGap: 2, marginBottom: 8, paddingHorizontal: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
           <Icon name="cube" size={16} color="#059669" />
           <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46', textTransform: 'uppercase', letterSpacing: 0.5 }}>
             1. Orders &amp; Shopping
           </Text>
         </View>
-        <Text style={{ fontSize: 11, color: '#64748B' }}>
+        <Text style={{ fontSize: 11, color: '#64748B', flexShrink: 1 }}>
           Simple Shopping. Smarter Living.
         </Text>
       </View>
@@ -1399,7 +1399,7 @@ export const ProfileScreen: React.FC = () => {
         visible={changePwdModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !changingPassword && setChangePwdModalVisible(false)}
+        onRequestClose={() => { if (!changingPassword) setChangePwdModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -1491,7 +1491,7 @@ export const ProfileScreen: React.FC = () => {
         visible={otpModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !otpSending && !otpVerifying && setOtpModalVisible(false)}
+        onRequestClose={() => { if (!otpSending && !otpVerifying) setOtpModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -1585,7 +1585,7 @@ export const ProfileScreen: React.FC = () => {
         visible={deleteModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !deletingAccount && setDeleteModalVisible(false)}
+        onRequestClose={() => { if (!deletingAccount) setDeleteModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>

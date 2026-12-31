@@ -15,7 +15,7 @@
   ],
   "banners": [
     { "id": "bnr-cafe", "title": "QuickMart Café", "subtitle": "Fresh Cold Coffee, Masala Chai & Hot Samosas in 12 mins", "badge": "FRESHLY BREWED", "bg": "#7C2D12", "targetRoute": "cafe-services", "targetSection": "cafe" },
-    { "id": "bnr-print", "title": "Instant Print Store", "subtitle": "A4 B&W ₹3/pg • Color ₹10/pg • Delivered to your doorstep", "badge": "DEV FIXTURE", "bg": "#1D4ED8", "targetRoute": "cafe-services", "targetSection": "print" },
+    { "id": "bnr-print", "title": "Instant Print Store", "subtitle": "A4 B&W ₹3/pg • Color ₹10/pg • Delivered to your doorstep", "badge": "EXPRESS PRINT", "bg": "#1D4ED8", "targetRoute": "cafe-services", "targetSection": "print" },
     { "id": "bnr-personal", "title": "Personal Care Superstore", "subtitle": "8 Subcategories • Bath, Hair, Skin, Oral & Grooming up to 25% OFF", "badge": "47+ PRODUCTS", "bg": "#059669", "targetRoute": "personal-care", "targetSection": "all" },
     { "id": "bnr-pharmacy", "title": "Pharmacy & Healthcare", "subtitle": "12 Healthcare Categories • OTC & Sample Rx Verification", "badge": "SAMPLE MODE", "bg": "#0F766E", "targetRoute": "pharmacy", "targetSection": "all" }
   ],
